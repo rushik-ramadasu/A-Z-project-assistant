@@ -1,5 +1,6 @@
 import type {
   AuditEvent,
+  GitHubSDLCStatus,
   Project,
   ProjectContextSnapshot,
   Proposal,
@@ -145,5 +146,32 @@ export const api = {
   },
   listAuditEvents(projectId: string): Promise<AuditEvent[]> {
     return request<AuditEvent[]>(`/api/v1/projects/${projectId}/audit-events`);
+  },
+  getGitHubSDLC(projectId: string): Promise<GitHubSDLCStatus> {
+    return request<GitHubSDLCStatus>(`/api/v1/projects/${projectId}/github`);
+  },
+  linkGitHubRepo(
+    projectId: string,
+    repo_url: string,
+    github_token?: string
+  ): Promise<GitHubSDLCStatus> {
+    return request<GitHubSDLCStatus>(`/api/v1/projects/${projectId}/github/link`, {
+      method: "POST",
+      body: JSON.stringify({
+        repo_url,
+        github_token: github_token || null,
+      }),
+    });
+  },
+  syncGitHubRepo(projectId: string, github_token?: string): Promise<GitHubSDLCStatus> {
+    return request<GitHubSDLCStatus>(`/api/v1/projects/${projectId}/github/sync`, {
+      method: "POST",
+      body: JSON.stringify({ github_token: github_token || null }),
+    });
+  },
+  unlinkGitHubRepo(projectId: string): Promise<void> {
+    return request<void>(`/api/v1/projects/${projectId}/github/link`, {
+      method: "DELETE",
+    });
   },
 };

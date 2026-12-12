@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.v1 import audit, auth, context, projects, proposals
+from app.api.v1 import audit, auth, context, github_sdlc, projects, proposals
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(auth.router)
@@ -8,3 +8,4 @@ api_router.include_router(projects.router)
 api_router.include_router(context.router)
 api_router.include_router(proposals.router)
 api_router.include_router(audit.router)
+api_router.include_router(github_sdlc.router)

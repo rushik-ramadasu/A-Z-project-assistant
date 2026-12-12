@@ -139,6 +139,88 @@ export interface AuditEvent {
   created_at: string;
 }
 
+export interface GitHubRepository {
+  id: string;
+  project_id: string;
+  owner: string;
+  repo_name: string;
+  default_branch: string;
+  html_url: string;
+  last_synced_at: string | null;
+  sync_status: string;
+}
+
+export interface GitHubBranch {
+  id: string;
+  name: string;
+  head_sha: string;
+  linked_task_code: string | null;
+  is_stale: boolean;
+}
+
+export interface GitHubCommit {
+  id: string;
+  sha: string;
+  author_login: string;
+  message: string;
+  committed_at: string;
+  linked_task_codes: string[];
+  linked_req_codes: string[];
+}
+
+export interface GitHubPullRequest {
+  id: string;
+  pr_number: number;
+  title: string;
+  state: "open" | "closed" | "merged";
+  head_branch: string;
+  base_branch: string;
+  linked_task_codes: string[];
+  linked_req_codes: string[];
+  updated_at: string;
+}
+
+export interface GitHubIssue {
+  id: string;
+  issue_number: number;
+  title: string;
+  state: "open" | "closed";
+  labels: string[];
+  updated_at: string;
+}
+
+export interface GitHubCIRun {
+  id: string;
+  run_id: string;
+  workflow_name: string;
+  head_sha: string;
+  branch: string;
+  status: string;
+  conclusion: "success" | "failure" | "cancelled" | "neutral" | "pending";
+  html_url: string;
+}
+
+export interface SDLCDriftAlert {
+  id: string;
+  alert_type: string;
+  severity: "low" | "medium" | "high";
+  entity_type: string;
+  entity_id: string;
+  summary: string;
+  status: string;
+  created_at: string;
+}
+
+export interface GitHubSDLCStatus {
+  repository: GitHubRepository | null;
+  branches: GitHubBranch[];
+  commits: GitHubCommit[];
+  pull_requests: GitHubPullRequest[];
+  issues: GitHubIssue[];
+  ci_runs: GitHubCIRun[];
+  drift_alerts: SDLCDriftAlert[];
+}
+
 export const GUIDANCE_MODULES = [
   { id: 1, name: "Idea & Requirement Analysis", desc: "Idea validation + requirements analysis" },
   { id: 2, name: "Literature Review & Research", desc: "Literature survey + existing work + research gaps" },

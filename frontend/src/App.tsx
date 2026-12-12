@@ -366,7 +366,11 @@ export default function App() {
               />
             )}
             {tab === "sdlc" && (
-              <SDLCTrackerView project={activeProject} context={context} />
+              <SDLCTrackerView
+                project={activeProject}
+                context={context}
+                onNotify={notify}
+              />
             )}
             {tab === "audit" && (
               <AuditLogsView project={activeProject} auditEvents={auditEvents} />
