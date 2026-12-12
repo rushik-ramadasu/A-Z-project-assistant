@@ -89,7 +89,7 @@ def test_forgot_password_otp_mfa_reset_flow(client: TestClient, monkeypatch) -> 
         json={"email": "mfa@example.com"},
     )
     assert forgot_resp.status_code == 200
-    assert forgot_resp.json()["delivery_mode"] == "smtp"
+    assert forgot_resp.json()["delivery_mode"] == "email"
     assert len(sent_otps) == 1
     otp_code = sent_otps[0][1]
     assert len(otp_code) == 6 and otp_code.isdigit()
