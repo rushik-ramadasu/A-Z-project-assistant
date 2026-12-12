@@ -19,10 +19,11 @@ from app.models.github_sdlc import (
 )
 from app.models.governance import AuditEvent, Proposal
 from app.models.project import Project
-from app.models.user import User
+from app.models.user import PasswordResetOTP, User
 
 __all__ = [
     "User",
+    "PasswordResetOTP",
     "Project",
     "Requirement",
     "Decision",

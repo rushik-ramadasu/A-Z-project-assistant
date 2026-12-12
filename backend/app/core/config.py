@@ -12,6 +12,15 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 60
     cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000"]
 
+    # SMTP settings for MFA / Password Reset OTP emails
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = "noreply@az-assistant.local"
+    smtp_use_tls: bool = True
+    otp_expire_minutes: int = 10
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ShieldCheck, X } from "lucide-react";
+import { ArrowLeft, KeyRound, Mail, ShieldCheck, X } from "lucide-react";
 import { api, setStoredToken } from "../api/client";
 import type { User } from "../types/models";
 
@@ -9,21 +9,27 @@ interface AuthScreenProps {
   onAuthenticated: (user: User) => void;
 }
 
+type AuthMode = "login" | "register" | "forgot" | "reset";
+
 export function AuthScreen({
   initialMode = "login",
   onClose,
   onAuthenticated,
 }: AuthScreenProps) {
-  const [mode, setMode] = useState<"login" | "register">(initialMode);
+  const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
+  const [otp, setOtp] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [info, setInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleLoginOrRegister(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setInfo(null);
     setLoading(true);
     try {
       const res =
@@ -39,6 +45,45 @@ export function AuthScreen({
     }
   }
 
+  async function handleSendOtp(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setInfo(null);
+    setLoading(true);
+    try {
+      const res = await api.forgotPassword(email);
+      const devNote =
+        res.delivery_mode === "dev_console"
+          ? " (Local dev: SMTP_HOST is not set, so check the backend server terminal for the 6-digit code.)"
+          : "";
+      setInfo(`${res.message}${devNote}`);
+      setMode("reset");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to send OTP");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleResetPassword(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setInfo(null);
+    setLoading(true);
+    try {
+      const res = await api.resetPassword(email, otp.trim(), newPassword);
+      setInfo(res.message);
+      setOtp("");
+      setNewPassword("");
+      setPassword("");
+      setMode("login");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to reset password");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   return (
     <div className="card stack" style={{ boxShadow: "var(--shadow-lg)" }}>
       <div className="row" style={{ justifyContent: "space-between" }}>
@@ -48,7 +93,11 @@ export function AuthScreen({
           </div>
           <div>
             <div>A-Z Project Assistant</div>
-            <div className="brand-sub">Sign in to your workspace</div>
+            <div className="brand-sub">
+              {mode === "forgot" || mode === "reset"
+                ? "Email MFA Password Recovery"
+                : "Sign in to your workspace"}
+            </div>
           </div>
         </div>
         {onClose && (
@@ -63,85 +112,221 @@ export function AuthScreen({
         )}
       </div>
 
-      <div className="row">
-        <button
-          type="button"
-          className={`btn btn-sm ${mode === "login" ? "btn-primary" : ""}`}
-          style={{ flex: 1 }}
-          onClick={() => setMode("login")}
-        >
-          Sign In
-        </button>
-        <button
-          type="button"
-          className={`btn btn-sm ${mode === "register" ? "btn-primary" : ""}`}
-          style={{ flex: 1 }}
-          onClick={() => setMode("register")}
-        >
-          Create Account
-        </button>
-      </div>
+      {(mode === "login" || mode === "register") && (
+        <div className="row">
+          <button
+            type="button"
+            className={`btn btn-sm ${mode === "login" ? "btn-primary" : ""}`}
+            style={{ flex: 1 }}
+            onClick={() => {
+              setMode("login");
+              setError(null);
+            }}
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${mode === "register" ? "btn-primary" : ""}`}
+            style={{ flex: 1 }}
+            onClick={() => {
+              setMode("register");
+              setError(null);
+            }}
+          >
+            Create Account
+          </button>
+        </div>
+      )}
 
       {error && <div className="error-banner">{error}</div>}
+      {info && (
+        <div
+          className="kanban-item"
+          style={{
+            borderColor: "rgba(16, 185, 129, 0.35)",
+            background: "var(--green-soft)",
+            color: "var(--green)",
+            fontSize: "0.84rem",
+          }}
+        >
+          {info}
+        </div>
+      )}
 
-      <form onSubmit={handleSubmit} className="stack">
-        {mode === "register" && (
+      {(mode === "login" || mode === "register") && (
+        <form onSubmit={handleLoginOrRegister} className="stack">
+          {mode === "register" && (
+            <div>
+              <label htmlFor="auth-name" className="muted">
+                Full Name
+              </label>
+              <input
+                id="auth-name"
+                className="input"
+                type="text"
+                required
+                minLength={2}
+                placeholder="e.g. Rushik Ramadasu"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+              />
+            </div>
+          )}
+
           <div>
-            <label htmlFor="auth-name" className="muted">
-              Full Name
+            <label htmlFor="auth-email" className="muted">
+              Email
             </label>
             <input
-              id="auth-name"
+              id="auth-email"
               className="input"
-              type="text"
+              type="email"
               required
-              minLength={2}
-              placeholder="e.g. Rushik Ramadasu"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
+              placeholder="you@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
             />
           </div>
-        )}
 
-        <div>
-          <label htmlFor="auth-email" className="muted">
-            Email
-          </label>
-          <input
-            id="auth-email"
-            className="input"
-            type="email"
-            required
-            placeholder="you@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </div>
+          <div>
+            <div className="row" style={{ justifyContent: "space-between", marginBottom: 4 }}>
+              <label htmlFor="auth-password" className="muted">
+                Password
+              </label>
+              {mode === "login" && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ padding: "2px 4px", fontSize: "0.76rem", color: "var(--accent-hover)" }}
+                  onClick={() => {
+                    setError(null);
+                    setInfo(null);
+                    setMode("forgot");
+                  }}
+                >
+                  Forgot password?
+                </button>
+              )}
+            </div>
+            <input
+              id="auth-password"
+              className="input"
+              type="password"
+              required
+              minLength={8}
+              placeholder="Minimum 8 characters"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </div>
 
-        <div>
-          <label htmlFor="auth-password" className="muted">
-            Password
-          </label>
-          <input
-            id="auth-password"
-            className="input"
-            type="password"
-            required
-            minLength={8}
-            placeholder="Minimum 8 characters"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </div>
+          <button className="btn btn-primary" type="submit" disabled={loading}>
+            {loading
+              ? "Please wait..."
+              : mode === "login"
+              ? "Sign In to Workspace"
+              : "Create Account & Continue"}
+          </button>
+        </form>
+      )}
 
-        <button className="btn btn-primary" type="submit" disabled={loading}>
-          {loading
-            ? "Please wait..."
-            : mode === "login"
-            ? "Sign In to Workspace"
-            : "Create Account & Continue"}
-        </button>
-      </form>
+      {mode === "forgot" && (
+        <form onSubmit={handleSendOtp} className="stack">
+          <div className="muted">
+            Enter your registered email address and we will send a 6-digit MFA verification code.
+          </div>
+          <div>
+            <label htmlFor="forgot-email" className="muted">
+              Registered Email
+            </label>
+            <input
+              id="forgot-email"
+              className="input"
+              type="email"
+              required
+              placeholder="you@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </div>
+          <button className="btn btn-primary" type="submit" disabled={loading}>
+            <Mail size={15} /> {loading ? "Sending OTP..." : "Send 6-Digit OTP"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              setError(null);
+              setMode("login");
+            }}
+          >
+            <ArrowLeft size={14} /> Back to Sign In
+          </button>
+        </form>
+      )}
+
+      {mode === "reset" && (
+        <form onSubmit={handleResetPassword} className="stack">
+          <div>
+            <label htmlFor="reset-otp" className="muted">
+              6-Digit Email OTP
+            </label>
+            <input
+              id="reset-otp"
+              className="input"
+              type="text"
+              inputMode="numeric"
+              pattern="\d{6}"
+              maxLength={6}
+              required
+              placeholder="123456"
+              value={otp}
+              onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="reset-new-pw" className="muted">
+              New Password
+            </label>
+            <input
+              id="reset-new-pw"
+              className="input"
+              type="password"
+              required
+              minLength={8}
+              placeholder="Minimum 8 characters"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+            />
+          </div>
+
+          <button className="btn btn-primary" type="submit" disabled={loading}>
+            <KeyRound size={15} /> {loading ? "Verifying & Resetting..." : "Verify OTP & Reset Password"}
+          </button>
+
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setError(null);
+                setMode("login");
+              }}
+            >
+              <ArrowLeft size={14} /> Back to Sign In
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setMode("forgot")}
+            >
+              Resend OTP
+            </button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }

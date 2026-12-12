@@ -1,9 +1,14 @@
+from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
+import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import (
     create_access_token,
@@ -11,10 +16,28 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.models.user import User
-from app.schemas.auth import TokenResponse, UserLogin, UserRead, UserRegister
+from app.models.user import PasswordResetOTP, User
+from app.schemas.auth import (
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
+    MessageResponse,
+    ResetPasswordRequest,
+    TokenResponse,
+    UserLogin,
+    UserRead,
+    UserRegister,
+)
+from app.services import email_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+_MAX_OTP_ATTEMPTS = 5
+
+
+def _hash_otp(email: str, otp: str) -> str:
+    return hashlib.sha256(
+        f"{settings.jwt_secret_key}:{email.lower()}:{otp}".encode("utf-8")
+    ).hexdigest()
 
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
@@ -69,3 +92,112 @@ def read_me(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> UserRead:
     return UserRead.model_validate(current_user)
+
+
+@router.post("/forgot-password", response_model=ForgotPasswordResponse)
+def forgot_password(
+    payload: ForgotPasswordRequest,
+    db: Annotated[Session, Depends(get_db)],
+) -> ForgotPasswordResponse:
+    """Generate a 6-digit MFA OTP and send it to the user's registered email."""
+    user = db.scalar(select(User).where(User.email == payload.email))
+    delivery_mode = "smtp" if settings.smtp_host else "dev_console"
+
+    if user is not None and user.is_active:
+        now = datetime.now(timezone.utc)
+        # Invalidate prior unused OTPs for this user
+        prior_otps = db.scalars(
+            select(PasswordResetOTP).where(
+                PasswordResetOTP.user_id == user.id,
+                PasswordResetOTP.used_at.is_(None),
+            )
+        ).all()
+        for old in prior_otps:
+            old.used_at = now
+
+        otp_code = f"{secrets.randbelow(1_000_000):06d}"
+        otp_record = PasswordResetOTP(
+            user_id=user.id,
+            email=user.email,
+            otp_hash=_hash_otp(user.email, otp_code),
+            expires_at=now + timedelta(minutes=settings.otp_expire_minutes),
+        )
+        db.add(otp_record)
+        db.commit()
+
+        try:
+            sent = email_service.send_otp_email(user.email, otp_code, user.full_name)
+            delivery_mode = "smtp" if sent else "dev_console"
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Failed to send OTP email. Check SMTP configuration.",
+            ) from exc
+
+    return ForgotPasswordResponse(
+        message="If an active account exists for that email, a 6-digit OTP has been sent.",
+        delivery_mode=delivery_mode,
+    )
+
+
+@router.post("/reset-password", response_model=MessageResponse)
+def reset_password(
+    payload: ResetPasswordRequest,
+    db: Annotated[Session, Depends(get_db)],
+) -> MessageResponse:
+    """Verify the 6-digit MFA OTP and update the user's password."""
+    now = datetime.now(timezone.utc)
+    user = db.scalar(select(User).where(User.email == payload.email))
+    if user is None or not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired verification code",
+        )
+
+    otp_record = db.scalar(
+        select(PasswordResetOTP)
+        .where(
+            PasswordResetOTP.user_id == user.id,
+            PasswordResetOTP.used_at.is_(None),
+        )
+        .order_by(PasswordResetOTP.created_at.desc())
+    )
+    if otp_record is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired verification code",
+        )
+
+    expires_at = otp_record.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+
+    if expires_at < now:
+        otp_record.used_at = now
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Verification code has expired. Request a new one.",
+        )
+
+    if otp_record.attempts >= _MAX_OTP_ATTEMPTS:
+        otp_record.used_at = now
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed OTP attempts. Request a new code.",
+        )
+
+    expected_hash = _hash_otp(user.email, payload.otp)
+    if not hmac.compare_digest(otp_record.otp_hash, expected_hash):
+        otp_record.attempts += 1
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired verification code",
+        )
+
+    otp_record.used_at = now
+    user.hashed_password = hash_password(payload.new_password)
+    db.commit()
+    return MessageResponse(message="Password has been reset. You can now sign in.")

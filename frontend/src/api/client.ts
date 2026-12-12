@@ -68,6 +68,25 @@ export const api = {
   me(): Promise<User> {
     return request<User>("/api/v1/auth/me");
   },
+  forgotPassword(email: string): Promise<{ message: string; delivery_mode: string }> {
+    return request<{ message: string; delivery_mode: string }>(
+      "/api/v1/auth/forgot-password",
+      {
+        method: "POST",
+        body: JSON.stringify({ email }),
+      }
+    );
+  },
+  resetPassword(
+    email: string,
+    otp: string,
+    new_password: string
+  ): Promise<{ message: string }> {
+    return request<{ message: string }>("/api/v1/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ email, otp, new_password }),
+    });
+  },
   listProjects(): Promise<Project[]> {
     return request<Project[]>("/api/v1/projects");
   },
