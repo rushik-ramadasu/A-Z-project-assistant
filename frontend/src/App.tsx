@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   BookOpen,
+  GitBranch,
   Kanban,
   LayoutDashboard,
   LogOut,
@@ -15,6 +16,7 @@ import { GuidanceChatView } from "./components/GuidanceChatView";
 import { LandingPage } from "./components/LandingPage";
 import { LearningResearchView } from "./components/LearningResearchView";
 import { ProposalsAuditView } from "./components/ProposalsAuditView";
+import { SDLCTrackerView } from "./components/SDLCTrackerView";
 import { TaskTimelineView } from "./components/TaskTimelineView";
 import type {
   AuditEvent,
@@ -24,7 +26,7 @@ import type {
   User,
 } from "./types/models";
 
-type TabKey = "dashboard" | "guidance" | "tasks" | "research" | "governance";
+type TabKey = "dashboard" | "guidance" | "tasks" | "research" | "sdlc" | "governance";
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -180,6 +182,14 @@ export default function App() {
             </span>
           </button>
           <button
+            className={`nav-btn ${tab === "sdlc" ? "active" : ""}`}
+            onClick={() => setTab("sdlc")}
+          >
+            <span className="nav-btn-left">
+              <GitBranch size={16} /> GitHub SDLC
+            </span>
+          </button>
+          <button
             className={`nav-btn ${tab === "governance" ? "active" : ""}`}
             onClick={() => setTab("governance")}
           >
@@ -311,6 +321,9 @@ export default function App() {
                 context={context}
                 onRefresh={refreshProjectData}
               />
+            )}
+            {tab === "sdlc" && (
+              <SDLCTrackerView project={activeProject} context={context} />
             )}
             {tab === "governance" && (
               <ProposalsAuditView

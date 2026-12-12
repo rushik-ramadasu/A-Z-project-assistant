@@ -17,7 +17,13 @@ export function LearningResearchView({
   const [reqCode, setReqCode] = useState("REQ-001");
   const [reqTitle, setReqTitle] = useState("");
   const [skillName, setSkillName] = useState("");
+  const [tcReqId, setTcReqId] = useState("");
+  const [tcCode, setTcCode] = useState("TST-001");
+  const [tcTitle, setTcTitle] = useState("");
+  const [tcStatus, setTcStatus] = useState<"draft" | "passing" | "failing">("draft");
   const [error, setError] = useState<string | null>(null);
+
+  const requirements = context?.requirements ?? [];
 
   async function addRequirement(e: React.FormEvent) {
     e.preventDefault();
@@ -32,10 +38,28 @@ export function LearningResearchView({
       });
       await api.approveProposal(projectId, p.id, "Approved");
       setReqTitle("");
-      setReqCode(`REQ-${String((context?.requirements.length ?? 0) + 2).padStart(3, "0")}`);
+      setReqCode(`REQ-${String(requirements.length + 2).padStart(3, "0")}`);
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to add requirement");
+    }
+  }
+
+  async function validateRequirement(reqId: string) {
+    setError(null);
+    try {
+      const p = await api.createProposal(projectId, {
+        proposer_type: "user",
+        target_entity_type: "requirement",
+        target_entity_id: reqId,
+        operation: "status_change",
+        payload_json: { validation_status: "validated" },
+        rationale: "Validate requirement against passing test evidence",
+      });
+      await api.approveProposal(projectId, p.id, "Validated");
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Validation blocked");
     }
   }
 
@@ -58,12 +82,42 @@ export function LearningResearchView({
     }
   }
 
+  async function addTestCase(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    const targetReqId = tcReqId || requirements[0]?.id;
+    if (!targetReqId) {
+      setError("Create a Requirement first before adding a TestCase.");
+      return;
+    }
+    try {
+      const p = await api.createProposal(projectId, {
+        proposer_type: "user",
+        target_entity_type: "test_case",
+        operation: "create",
+        payload_json: {
+          requirement_id: targetReqId,
+          code: tcCode,
+          title: tcTitle,
+          execution_status: tcStatus,
+        },
+        rationale: "Added from Learning & Research View",
+      });
+      await api.approveProposal(projectId, p.id, "Approved");
+      setTcTitle("");
+      setTcCode(`TST-${String((context?.test_cases.length ?? 0) + 2).padStart(3, "0")}`);
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to add test case");
+    }
+  }
+
   return (
     <div className="stack">
       {error && <div className="error-banner">{error}</div>}
       <div className="grid-2">
         <div className="card stack">
-          <h3 className="card-title">Requirements ({context?.requirements.length ?? 0})</h3>
+          <h3 className="card-title">Requirements ({requirements.length})</h3>
           <form onSubmit={addRequirement} className="row">
             <input
               className="input"
@@ -84,12 +138,25 @@ export function LearningResearchView({
               <Plus size={15} /> Add
             </button>
           </form>
-          {(context?.requirements ?? []).map((r) => (
+          {requirements.map((r) => (
             <div key={r.id} className="kanban-item row" style={{ justifyContent: "space-between" }}>
               <div>
                 <span className="badge">{r.code}</span> <strong>{r.title}</strong>
               </div>
-              <span className="badge">{r.validation_status}</span>
+              <div className="row">
+                <span className={`badge ${r.validation_status === "validated" ? "approved" : "pending"}`}>
+                  {r.validation_status}
+                </span>
+                {r.validation_status !== "validated" && (
+                  <button
+                    className="btn"
+                    style={{ padding: "4px 8px", fontSize: "0.75rem" }}
+                    onClick={() => validateRequirement(r.id)}
+                  >
+                    Mark Validated
+                  </button>
+                )}
+              </div>
             </div>
           ))}
         </div>
@@ -138,10 +205,59 @@ export function LearningResearchView({
         </div>
 
         <div className="card stack">
-          <h3 className="card-title">Test Cases ({context?.test_cases.length ?? 0}) &amp; Evidence ({context?.evidence.length ?? 0})</h3>
-          <div className="muted">
-            Requirements cannot be marked <code>validated</code> until an accepted <code>TestCase</code> has status <code>passing</code>.
-          </div>
+          <h3 className="card-title">
+            Test Cases ({context?.test_cases.length ?? 0}) &amp; Evidence ({context?.evidence.length ?? 0})
+          </h3>
+          <form onSubmit={addTestCase} className="stack" style={{ gap: 8 }}>
+            <div className="row">
+              <select
+                className="select"
+                style={{ flex: 1 }}
+                value={tcReqId || requirements[0]?.id || ""}
+                onChange={(e) => setTcReqId(e.target.value)}
+              >
+                {requirements.length === 0 ? (
+                  <option value="">No requirements yet</option>
+                ) : (
+                  requirements.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.code}: {r.title}
+                    </option>
+                  ))
+                )}
+              </select>
+              <select
+                className="select"
+                style={{ width: 120 }}
+                value={tcStatus}
+                onChange={(e) => setTcStatus(e.target.value as "draft" | "passing" | "failing")}
+              >
+                <option value="draft">draft</option>
+                <option value="passing">passing</option>
+                <option value="failing">failing</option>
+              </select>
+            </div>
+            <div className="row">
+              <input
+                className="input"
+                style={{ width: 110 }}
+                value={tcCode}
+                onChange={(e) => setTcCode(e.target.value)}
+                required
+              />
+              <input
+                className="input"
+                style={{ flex: 1 }}
+                placeholder="Test case title"
+                value={tcTitle}
+                onChange={(e) => setTcTitle(e.target.value)}
+                required
+              />
+              <button className="btn btn-primary" type="submit">
+                <Plus size={15} /> Add Test
+              </button>
+            </div>
+          </form>
           {(context?.test_cases ?? []).map((tc) => (
             <div key={tc.id} className="kanban-item row" style={{ justifyContent: "space-between" }}>
               <div>

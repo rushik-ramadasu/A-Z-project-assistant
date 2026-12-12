@@ -262,6 +262,46 @@ export function LandingPage({ onAuthenticated }: LandingPageProps) {
         </div>
       </section>
 
+      {/* How It Works */}
+      <section className="section">
+        <div className="section-head">
+          <h2>How the End-to-End Workflow Works</h2>
+          <p className="muted">
+            Every recommendation is grounded in your project context and approved by you.
+          </p>
+        </div>
+        <div className="grid-4">
+          <div className="card stack">
+            <span className="badge">Step 01</span>
+            <strong>Initialize Project</strong>
+            <div className="muted">
+              Create your workspace with domain, deadline, and initial goals.
+            </div>
+          </div>
+          <div className="card stack">
+            <span className="badge">Step 02</span>
+            <strong>Draft via 10 Modules</strong>
+            <div className="muted">
+              Use Guidance &amp; Chat or Task Mode to stage Requirements, Decisions, or Tasks.
+            </div>
+          </div>
+          <div className="card stack">
+            <span className="badge">Step 03</span>
+            <strong>Validate &amp; Approve</strong>
+            <div className="muted">
+              Backend checks DAG cycles &amp; test rules before committing with an AuditEvent.
+            </div>
+          </div>
+          <div className="card stack">
+            <span className="badge">Step 04</span>
+            <strong>Track GitHub SDLC</strong>
+            <div className="muted">
+              Monitor commits, PRs, CI runs, and drift alerts across your project lifecycle.
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Footer */}
       <footer className="landing-footer">
         <div>A-Z Project Assistant — Context-Aware SDLC Guidance System</div>
@@ -272,6 +312,11 @@ export function LandingPage({ onAuthenticated }: LandingPageProps) {
       {showAuth && (
         <div className="modal-backdrop" onClick={() => setShowAuth(false)}>
           <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+              <button className="btn" onClick={() => setShowAuth(false)}>
+                Close ✕
+              </button>
+            </div>
             <AuthScreen
               onAuthenticated={(u) => {
                 setShowAuth(false);
