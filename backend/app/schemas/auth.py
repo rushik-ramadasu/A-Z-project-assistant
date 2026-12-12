@@ -41,6 +41,7 @@ class ForgotPasswordRequest(BaseModel):
 class ForgotPasswordResponse(BaseModel):
     message: str
     delivery_mode: str
+    dev_otp: str | None = None
 
 
 class ResetPasswordRequest(BaseModel):

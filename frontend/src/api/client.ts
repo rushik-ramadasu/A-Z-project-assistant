@@ -68,8 +68,10 @@ export const api = {
   me(): Promise<User> {
     return request<User>("/api/v1/auth/me");
   },
-  forgotPassword(email: string): Promise<{ message: string; delivery_mode: string }> {
-    return request<{ message: string; delivery_mode: string }>(
+  forgotPassword(
+    email: string
+  ): Promise<{ message: string; delivery_mode: string; dev_otp?: string | null }> {
+    return request<{ message: string; delivery_mode: string; dev_otp?: string | null }>(
       "/api/v1/auth/forgot-password",
       {
         method: "POST",

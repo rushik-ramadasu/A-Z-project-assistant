@@ -52,11 +52,11 @@ export function AuthScreen({
     setLoading(true);
     try {
       const res = await api.forgotPassword(email);
-      const devNote =
-        res.delivery_mode === "dev_console"
-          ? " (Local dev: SMTP_HOST is not set, so check the backend server terminal for the 6-digit code.)"
-          : "";
-      setInfo(`${res.message}${devNote}`);
+      setInfo(
+        res.dev_otp
+          ? `${res.message} (Dev preview code: ${res.dev_otp})`
+          : res.message
+      );
       setMode("reset");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to send OTP");

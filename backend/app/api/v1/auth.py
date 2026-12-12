@@ -100,8 +100,15 @@ def forgot_password(
     db: Annotated[Session, Depends(get_db)],
 ) -> ForgotPasswordResponse:
     """Generate a 6-digit MFA OTP and send it to the user's registered email."""
+    if settings.environment == "production" and not settings.smtp_host:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email delivery (SMTP) is not configured on this server.",
+        )
+
     user = db.scalar(select(User).where(User.email == payload.email))
-    delivery_mode = "smtp" if settings.smtp_host else "dev_console"
+    delivery_mode = "smtp" if settings.smtp_host else "dev_preview"
+    dev_otp: str | None = None
 
     if user is not None and user.is_active:
         now = datetime.now(timezone.utc)
@@ -127,7 +134,9 @@ def forgot_password(
 
         try:
             sent = email_service.send_otp_email(user.email, otp_code, user.full_name)
-            delivery_mode = "smtp" if sent else "dev_console"
+            delivery_mode = "smtp" if sent else "dev_preview"
+            if not sent and settings.environment == "development":
+                dev_otp = otp_code
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
@@ -137,6 +146,7 @@ def forgot_password(
     return ForgotPasswordResponse(
         message="If an active account exists for that email, a 6-digit OTP has been sent.",
         delivery_mode=delivery_mode,
+        dev_otp=dev_otp,
     )
 
 
