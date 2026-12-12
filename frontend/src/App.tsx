@@ -1,23 +1,35 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   BookOpen,
+  CheckSquare,
+  ChevronLeft,
+  ChevronRight,
+  FolderKanban,
   GitBranch,
+  History,
   Kanban,
   LayoutDashboard,
   LogOut,
+  Menu,
   MessageSquare,
-  Plus,
+  Moon,
   RefreshCw,
   ShieldCheck,
+  Sun,
+  X,
 } from "lucide-react";
 import { api, getStoredToken, setStoredToken } from "./api/client";
+import { AuditLogsView } from "./components/AuditLogsView";
 import { DashboardView } from "./components/DashboardView";
 import { GuidanceChatView } from "./components/GuidanceChatView";
 import { LandingPage } from "./components/LandingPage";
 import { LearningResearchView } from "./components/LearningResearchView";
+import { ProjectsView } from "./components/ProjectsView";
 import { ProposalsAuditView } from "./components/ProposalsAuditView";
 import { SDLCTrackerView } from "./components/SDLCTrackerView";
 import { TaskTimelineView } from "./components/TaskTimelineView";
+import { ToastList, type ToastItem } from "./components/Toast";
+import { useTheme } from "./hooks/useTheme";
 import type {
   AuditEvent,
   Project,
@@ -26,24 +38,40 @@ import type {
   User,
 } from "./types/models";
 
-type TabKey = "dashboard" | "guidance" | "tasks" | "research" | "sdlc" | "governance";
+type TabKey =
+  | "overview"
+  | "projects"
+  | "guidance"
+  | "tasks"
+  | "proposals"
+  | "research"
+  | "sdlc"
+  | "audit";
 
 export default function App() {
+  const { theme, toggleTheme } = useTheme();
   const [user, setUser] = useState<User | null>(null);
   const [booting, setBooting] = useState(true);
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>("");
-  const [tab, setTab] = useState<TabKey>("dashboard");
+  const [tab, setTab] = useState<TabKey>("overview");
+
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   const [context, setContext] = useState<ProjectContextSnapshot | null>(null);
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  const [showNewProject, setShowNewProject] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
-  const [newDomain, setNewDomain] = useState("software");
-  const [newDesc, setNewDesc] = useState("");
+  const notify = useCallback((type: "success" | "error", message: string) => {
+    const id = `${Date.now()}-${Math.random()}`;
+    setToasts((prev) => [...prev, { id, type, message }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3800);
+  }, []);
 
   useEffect(() => {
     const token = getStoredToken();
@@ -65,6 +93,8 @@ export default function App() {
       setProjects(list);
       if (list.length > 0 && !list.some((p) => p.id === activeProjectId)) {
         setActiveProjectId(list[0].id);
+      } else if (list.length === 0) {
+        setTab("projects");
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load projects");
@@ -96,25 +126,6 @@ export default function App() {
     refreshProjectData();
   }, [refreshProjectData]);
 
-  async function handleCreateProject(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    try {
-      const created = await api.createProject({
-        title: newTitle,
-        domain: newDomain,
-        description: newDesc,
-      });
-      setNewTitle("");
-      setNewDesc("");
-      setShowNewProject(false);
-      setProjects((prev) => [created, ...prev]);
-      setActiveProjectId(created.id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create project");
-    }
-  }
-
   function handleLogout() {
     setStoredToken(null);
     setUser(null);
@@ -124,85 +135,130 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="auth-wrap">
+      <div
+        style={{
+          minHeight: "100vh",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
         <div className="muted">Loading A-Z Project Assistant...</div>
       </div>
     );
   }
 
   if (!user) {
-    return <LandingPage onAuthenticated={setUser} />;
+    return (
+      <LandingPage
+        onAuthenticated={setUser}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+      />
+    );
   }
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
   const pendingCount = proposals.filter((p) => p.status === "pending").length;
 
+  const navItems: Array<{ key: TabKey; label: string; icon: typeof LayoutDashboard; badge?: number }> = [
+    { key: "overview", label: "Overview", icon: LayoutDashboard },
+    { key: "projects", label: "My Projects", icon: FolderKanban },
+    { key: "guidance", label: "AI Assistant", icon: MessageSquare },
+    { key: "tasks", label: "Task Board", icon: Kanban },
+    { key: "proposals", label: "Proposals & Approvals", icon: CheckSquare, badge: pendingCount },
+    { key: "research", label: "Learning & Research", icon: BookOpen },
+    { key: "sdlc", label: "SDLC Tracker", icon: GitBranch },
+    { key: "audit", label: "Audit Logs", icon: History },
+  ];
+
   return (
     <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <ShieldCheck size={22} color="#818cf8" />
-          <div>
-            <div>A-Z Assistant</div>
-            <div className="brand-sub">{user.full_name}</div>
+      {mobileOpen && (
+        <div
+          className="drawer-backdrop"
+          style={{ justifyContent: "flex-start" }}
+          onClick={() => setMobileOpen(false)}
+        />
+      )}
+
+      <aside
+        className={`sidebar ${collapsed ? "collapsed" : ""} ${mobileOpen ? "mobile-open" : ""}`}
+        aria-label="Workspace navigation"
+      >
+        <div className="sidebar-header">
+          <div className="brand" style={{ overflow: "hidden" }}>
+            <div className="brand-icon">
+              <ShieldCheck size={18} color="#fff" />
+            </div>
+            {!collapsed && (
+              <div style={{ whiteSpace: "nowrap" }}>
+                <div>A-Z Assistant</div>
+                <div className="brand-sub">{user.full_name}</div>
+              </div>
+            )}
           </div>
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => (mobileOpen ? setMobileOpen(false) : setCollapsed((c) => !c))}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            {mobileOpen ? (
+              <X size={16} />
+            ) : collapsed ? (
+              <ChevronRight size={16} />
+            ) : (
+              <ChevronLeft size={16} />
+            )}
+          </button>
         </div>
 
         <nav className="nav-list">
-          <button
-            className={`nav-btn ${tab === "dashboard" ? "active" : ""}`}
-            onClick={() => setTab("dashboard")}
-          >
-            <span className="nav-btn-left">
-              <LayoutDashboard size={16} /> Dashboard
-            </span>
-          </button>
-          <button
-            className={`nav-btn ${tab === "guidance" ? "active" : ""}`}
-            onClick={() => setTab("guidance")}
-          >
-            <span className="nav-btn-left">
-              <MessageSquare size={16} /> Guidance &amp; Chat
-            </span>
-          </button>
-          <button
-            className={`nav-btn ${tab === "tasks" ? "active" : ""}`}
-            onClick={() => setTab("tasks")}
-          >
-            <span className="nav-btn-left">
-              <Kanban size={16} /> Task &amp; Timeline
-            </span>
-          </button>
-          <button
-            className={`nav-btn ${tab === "research" ? "active" : ""}`}
-            onClick={() => setTab("research")}
-          >
-            <span className="nav-btn-left">
-              <BookOpen size={16} /> Learning &amp; Research
-            </span>
-          </button>
-          <button
-            className={`nav-btn ${tab === "sdlc" ? "active" : ""}`}
-            onClick={() => setTab("sdlc")}
-          >
-            <span className="nav-btn-left">
-              <GitBranch size={16} /> GitHub SDLC
-            </span>
-          </button>
-          <button
-            className={`nav-btn ${tab === "governance" ? "active" : ""}`}
-            onClick={() => setTab("governance")}
-          >
-            <span className="nav-btn-left">
-              <ShieldCheck size={16} /> Proposals &amp; Audit
-            </span>
-            {pendingCount > 0 && <span className="badge pending">{pendingCount}</span>}
-          </button>
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.key}
+                className={`nav-btn ${tab === item.key ? "active" : ""}`}
+                onClick={() => {
+                  setTab(item.key);
+                  setMobileOpen(false);
+                }}
+                title={collapsed ? item.label : undefined}
+              >
+                <span className="nav-btn-left">
+                  <Icon size={17} style={{ flexShrink: 0 }} />
+                  {!collapsed && <span>{item.label}</span>}
+                </span>
+                {!collapsed && item.badge !== undefined && item.badge > 0 && (
+                  <span className="badge pending">{item.badge}</span>
+                )}
+              </button>
+            );
+          })}
         </nav>
 
-        <div style={{ marginTop: "auto" }}>
-          <button className="btn" style={{ width: "100%" }} onClick={handleLogout}>
-            <LogOut size={15} /> Sign Out
+        <div className="stack" style={{ gap: 6, marginTop: "auto" }}>
+          <button
+            className="nav-btn"
+            onClick={toggleTheme}
+            title={collapsed ? `Switch to ${theme === "dark" ? "light" : "dark"} mode` : undefined}
+          >
+            <span className="nav-btn-left">
+              {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
+              {!collapsed && <span>{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>}
+            </span>
+          </button>
+          <button
+            className="nav-btn"
+            onClick={handleLogout}
+            title={collapsed ? "Sign Out" : undefined}
+          >
+            <span className="nav-btn-left">
+              <LogOut size={17} />
+              {!collapsed && <span>Sign Out</span>}
+            </span>
           </button>
         </div>
       </aside>
@@ -210,12 +266,20 @@ export default function App() {
       <main className="main-area">
         <header className="topbar">
           <div className="row">
+            <button
+              className="btn btn-ghost mobile-menu-btn"
+              onClick={() => setMobileOpen(true)}
+              aria-label="Open menu"
+            >
+              <Menu size={18} />
+            </button>
             <select
               className="select"
-              style={{ width: 260 }}
+              style={{ width: 240 }}
               value={activeProjectId}
               onChange={(e) => setActiveProjectId(e.target.value)}
               disabled={projects.length === 0}
+              aria-label="Active project"
             >
               {projects.length === 0 ? (
                 <option value="">No projects yet</option>
@@ -227,73 +291,41 @@ export default function App() {
                 ))
               )}
             </select>
-            <button
-              className="btn btn-primary"
-              onClick={() => setShowNewProject((v) => !v)}
-            >
-              <Plus size={15} /> New Project
-            </button>
             {activeProject && (
-              <button className="btn" onClick={refreshProjectData}>
-                <RefreshCw size={15} /> Refresh
+              <button className="btn btn-sm" onClick={refreshProjectData} title="Refresh data">
+                <RefreshCw size={14} /> Refresh
               </button>
             )}
           </div>
-          <div className="muted">Backend: FastAPI + SQLAlchemy • Human-in-the-Loop</div>
+          <div className="row">
+            <span className="badge">Proposal-Gated Governance</span>
+          </div>
         </header>
 
         {error && <div className="error-banner">{error}</div>}
 
-        {(showNewProject || projects.length === 0) && (
-          <form onSubmit={handleCreateProject} className="card stack">
-            <h3 className="card-title">Create New Software Project</h3>
-            <div className="row">
-              <input
-                className="input"
-                style={{ flex: 2, minWidth: 220 }}
-                placeholder="Project title (e.g. A-Z Project Assistant)"
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                required
-              />
-              <input
-                className="input"
-                style={{ flex: 1, minWidth: 140 }}
-                placeholder="Domain (e.g. AI / Web)"
-                value={newDomain}
-                onChange={(e) => setNewDomain(e.target.value)}
-                required
-              />
-            </div>
-            <textarea
-              className="textarea"
-              rows={2}
-              placeholder="Short project description & goals..."
-              value={newDesc}
-              onChange={(e) => setNewDesc(e.target.value)}
-            />
-            <div className="row">
-              <button className="btn btn-primary" type="submit">
-                Create Project
-              </button>
-              {projects.length > 0 && (
-                <button
-                  className="btn"
-                  type="button"
-                  onClick={() => setShowNewProject(false)}
-                >
-                  Cancel
-                </button>
-              )}
-            </div>
-          </form>
-        )}
-
-        {activeProject && (
+        {tab === "projects" || !activeProject ? (
+          <ProjectsView
+            projects={projects}
+            activeProjectId={activeProjectId}
+            activeContext={context}
+            onSelectProject={(id) => {
+              setActiveProjectId(id);
+              setTab("overview");
+            }}
+            onProjectCreated={(created) => {
+              setProjects((prev) => [created, ...prev]);
+              setActiveProjectId(created.id);
+              setTab("overview");
+            }}
+            onNotify={notify}
+          />
+        ) : (
           <>
-            {tab === "dashboard" && (
+            {tab === "overview" && (
               <DashboardView
                 project={activeProject}
+                projects={projects}
                 context={context}
                 proposals={proposals}
                 auditEvents={auditEvents}
@@ -306,6 +338,7 @@ export default function App() {
                 context={context}
                 proposals={proposals}
                 onRefresh={refreshProjectData}
+                onNotify={notify}
               />
             )}
             {tab === "tasks" && (
@@ -313,6 +346,16 @@ export default function App() {
                 projectId={activeProject.id}
                 context={context}
                 onRefresh={refreshProjectData}
+                onNotify={notify}
+              />
+            )}
+            {tab === "proposals" && (
+              <ProposalsAuditView
+                projectId={activeProject.id}
+                proposals={proposals}
+                auditEvents={auditEvents}
+                onRefresh={refreshProjectData}
+                onNotify={notify}
               />
             )}
             {tab === "research" && (
@@ -325,17 +368,17 @@ export default function App() {
             {tab === "sdlc" && (
               <SDLCTrackerView project={activeProject} context={context} />
             )}
-            {tab === "governance" && (
-              <ProposalsAuditView
-                projectId={activeProject.id}
-                proposals={proposals}
-                auditEvents={auditEvents}
-                onRefresh={refreshProjectData}
-              />
+            {tab === "audit" && (
+              <AuditLogsView project={activeProject} auditEvents={auditEvents} />
             )}
           </>
         )}
       </main>
+
+      <ToastList
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+      />
     </div>
   );
 }

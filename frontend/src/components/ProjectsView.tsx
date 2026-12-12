@@ -1,0 +1,265 @@
+import { useMemo, useState } from "react";
+import { Calendar, FolderKanban, Plus, Search, X } from "lucide-react";
+import { api } from "../api/client";
+import type { Project, ProjectContextSnapshot } from "../types/models";
+
+interface ProjectsViewProps {
+  projects: Project[];
+  activeProjectId: string;
+  activeContext: ProjectContextSnapshot | null;
+  onSelectProject: (projectId: string) => void;
+  onProjectCreated: (project: Project) => void;
+  onNotify: (type: "success" | "error", msg: string) => void;
+}
+
+export function ProjectsView({
+  projects,
+  activeProjectId,
+  activeContext,
+  onSelectProject,
+  onProjectCreated,
+  onNotify,
+}: ProjectsViewProps) {
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [sortBy, setSortBy] = useState<"updated" | "title">("updated");
+  const [showCreate, setShowCreate] = useState(false);
+
+  const [title, setTitle] = useState("");
+  const [domain, setDomain] = useState("software");
+  const [description, setDescription] = useState("");
+  const [deadline, setDeadline] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const filtered = useMemo(() => {
+    return projects
+      .filter((p) => {
+        const matchesQuery =
+          p.title.toLowerCase().includes(query.toLowerCase()) ||
+          p.description.toLowerCase().includes(query.toLowerCase()) ||
+          p.domain.toLowerCase().includes(query.toLowerCase());
+        const matchesStatus = statusFilter === "all" || p.status === statusFilter;
+        return matchesQuery && matchesStatus;
+      })
+      .sort((a, b) =>
+        sortBy === "title"
+          ? a.title.localeCompare(b.title)
+          : new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+      );
+  }, [projects, query, statusFilter, sortBy]);
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      const created = await api.createProject({
+        title,
+        domain,
+        description,
+        target_deadline: deadline || null,
+      });
+      onProjectCreated(created);
+      onNotify("success", `Project "${created.title}" created.`);
+      setTitle("");
+      setDescription("");
+      setDeadline("");
+      setShowCreate(false);
+    } catch (err) {
+      onNotify("error", err instanceof Error ? err.message : "Failed to create project");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="stack">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <div>
+          <h2 style={{ margin: 0, fontSize: "1.3rem" }}>My Projects</h2>
+          <div className="muted">Select a workspace or create a new software project.</div>
+        </div>
+        <button className="btn btn-primary" onClick={() => setShowCreate(true)}>
+          <Plus size={15} /> New Project
+        </button>
+      </div>
+
+      <div className="card row" style={{ padding: 14 }}>
+        <div style={{ position: "relative", flex: 1, minWidth: 200 }}>
+          <Search
+            size={15}
+            style={{ position: "absolute", left: 10, top: 11, color: "var(--muted)" }}
+          />
+          <input
+            className="input"
+            style={{ paddingLeft: 32 }}
+            placeholder="Search projects by name, domain, or description..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+        <select
+          className="select"
+          style={{ width: 150 }}
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+        >
+          <option value="all">All Statuses</option>
+          <option value="active">Active</option>
+          <option value="paused">Paused</option>
+          <option value="completed">Completed</option>
+          <option value="archived">Archived</option>
+        </select>
+        <select
+          className="select"
+          style={{ width: 160 }}
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as "updated" | "title")}
+        >
+          <option value="updated">Sort: Recently Updated</option>
+          <option value="title">Sort: Title (A-Z)</option>
+        </select>
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="card stack" style={{ textAlign: "center", padding: 36 }}>
+          <FolderKanban size={28} color="var(--muted)" style={{ margin: "0 auto" }} />
+          <strong>No matching projects found</strong>
+          <div className="muted">Try adjusting your filters or create a new project.</div>
+        </div>
+      ) : (
+        <div className="grid-3">
+          {filtered.map((p) => {
+            const isActive = p.id === activeProjectId;
+            const tasks = isActive ? activeContext?.tasks ?? [] : [];
+            const done = tasks.filter((t) => t.status === "done").length;
+            const pct = isActive && tasks.length > 0 ? Math.round((done / tasks.length) * 100) : null;
+
+            return (
+              <div
+                key={p.id}
+                className="card card-interactive stack"
+                style={{
+                  borderColor: isActive ? "var(--accent)" : undefined,
+                }}
+              >
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <span className={`badge ${p.status}`}>{p.status}</span>
+                  <span className="badge">{p.domain}</span>
+                </div>
+                <div>
+                  <h3 style={{ margin: "0 0 4px", fontSize: "1.05rem" }}>{p.title}</h3>
+                  <p className="muted" style={{ margin: 0, minHeight: 40 }}>
+                    {p.description || "No description provided."}
+                  </p>
+                </div>
+
+                {pct !== null && (
+                  <div className="stack" style={{ gap: 4 }}>
+                    <div className="row" style={{ justifyContent: "space-between", fontSize: "0.78rem" }}>
+                      <span className="muted">Task Completion</span>
+                      <strong>{pct}%</strong>
+                    </div>
+                    <div className="progress-track">
+                      <div className="progress-fill" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                )}
+
+                <div
+                  className="row"
+                  style={{
+                    justifyContent: "space-between",
+                    paddingTop: 8,
+                    borderTop: "1px solid var(--border)",
+                  }}
+                >
+                  <span className="muted" style={{ fontSize: "0.75rem" }}>
+                    <Calendar size={12} style={{ verticalAlign: "middle", marginRight: 4 }} />
+                    Updated {new Date(p.updated_at).toLocaleDateString()}
+                  </span>
+                  <button
+                    className={`btn btn-sm ${isActive ? "btn-primary" : ""}`}
+                    onClick={() => onSelectProject(p.id)}
+                  >
+                    {isActive ? "Active Workspace" : "Open Project"}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {showCreate && (
+        <div className="modal-backdrop" onClick={() => setShowCreate(false)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <form onSubmit={handleCreate} className="card stack">
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <h3 className="card-title" style={{ margin: 0 }}>
+                  Create New Project
+                </h3>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setShowCreate(false)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div>
+                <label className="muted">Project Title</label>
+                <input
+                  className="input"
+                  required
+                  minLength={2}
+                  placeholder="e.g. A-Z Project Assistant"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+              </div>
+              <div className="row">
+                <div style={{ flex: 1 }}>
+                  <label className="muted">Domain</label>
+                  <input
+                    className="input"
+                    required
+                    placeholder="e.g. AI / SaaS"
+                    value={domain}
+                    onChange={(e) => setDomain(e.target.value)}
+                  />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label className="muted">Target Deadline (optional)</label>
+                  <input
+                    className="input"
+                    type="date"
+                    value={deadline}
+                    onChange={(e) => setDeadline(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="muted">Description</label>
+                <textarea
+                  className="textarea"
+                  rows={3}
+                  placeholder="Goals, scope, and deliverables..."
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </div>
+              <div className="row" style={{ justifyContent: "flex-end" }}>
+                <button type="button" className="btn" onClick={() => setShowCreate(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={submitting}>
+                  {submitting ? "Creating..." : "Create Project"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

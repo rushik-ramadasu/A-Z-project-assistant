@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Check, History, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Check, Eye, X } from "lucide-react";
 import { api } from "../api/client";
 import type { AuditEvent, Proposal } from "../types/models";
 
@@ -8,6 +8,7 @@ interface ProposalsAuditViewProps {
   proposals: Proposal[];
   auditEvents: AuditEvent[];
   onRefresh: () => Promise<void>;
+  onNotify: (type: "success" | "error", msg: string) => void;
 }
 
 export function ProposalsAuditView({
@@ -15,83 +16,177 @@ export function ProposalsAuditView({
   proposals,
   auditEvents,
   onRefresh,
+  onNotify,
 }: ProposalsAuditViewProps) {
-  const [error, setError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
+  const [selected, setSelected] = useState<Proposal | null>(null);
+  const [reviewNote, setReviewNote] = useState("");
+
+  const filtered = useMemo(
+    () =>
+      proposals.filter((p) => statusFilter === "all" || p.status === statusFilter),
+    [proposals, statusFilter]
+  );
 
   async function review(id: string, action: "approve" | "reject") {
-    setError(null);
     try {
       if (action === "approve") {
-        await api.approveProposal(projectId, id, "Approved in Governance view");
+        await api.approveProposal(projectId, id, reviewNote || "Approved");
+        onNotify("success", "Proposal approved and committed.");
       } else {
-        await api.rejectProposal(projectId, id, "Rejected in Governance view");
+        await api.rejectProposal(projectId, id, reviewNote || "Rejected");
+        onNotify("success", "Proposal rejected.");
       }
+      setReviewNote("");
+      setSelected(null);
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Action failed");
+      onNotify("error", err instanceof Error ? err.message : "Review failed");
     }
   }
 
   return (
-    <div className="grid-2">
-      <div className="card stack">
-        <h3 className="card-title">All Proposals ({proposals.length})</h3>
-        {error && <div className="error-banner">{error}</div>}
-        {proposals.length === 0 ? (
-          <div className="muted">No proposals submitted yet.</div>
-        ) : (
-          proposals.map((p) => (
-            <div key={p.id} className="kanban-item stack" style={{ gap: 6 }}>
-              <div className="row" style={{ justifyContent: "space-between" }}>
+    <div className="stack">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <div>
+          <h2 style={{ margin: 0, fontSize: "1.3rem" }}>Proposals &amp; Approvals</h2>
+          <div className="muted">
+            Review AI and team proposals before they modify authoritative project records.
+          </div>
+        </div>
+        <div className="row">
+          {(["all", "pending", "approved", "rejected"] as const).map((s) => (
+            <button
+              key={s}
+              className={`btn btn-sm ${statusFilter === s ? "btn-primary" : ""}`}
+              onClick={() => setStatusFilter(s)}
+            >
+              {s.charAt(0).toUpperCase() + s.slice(1)}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="card muted" style={{ textAlign: "center", padding: 32 }}>
+          No proposals in this status.
+        </div>
+      ) : (
+        <div className="stack">
+          {filtered.map((p) => (
+            <div key={p.id} className="card row" style={{ justifyContent: "space-between" }}>
+              <div className="stack" style={{ gap: 6 }}>
                 <div className="row">
                   <span className={`badge ${p.status}`}>{p.status}</span>
                   <span className="badge">{p.target_entity_type}</span>
                   <span className="badge">{p.operation}</span>
+                  <strong>{String(p.payload_json.code ?? p.payload_json.title ?? p.id.slice(0, 8))}</strong>
                 </div>
-                <span className="muted">{p.proposer_type}</span>
+                <div className="muted">
+                  {p.rationale || "No rationale provided."} • Proposed by{" "}
+                  <strong>{p.proposer_type}</strong> on{" "}
+                  {new Date(p.created_at).toLocaleString()}
+                </div>
               </div>
-              <div style={{ fontSize: "0.85rem" }}>
-                {JSON.stringify(p.payload_json)}
+
+              <div className="row">
+                <button className="btn btn-sm" onClick={() => setSelected(p)}>
+                  <Eye size={14} /> Details
+                </button>
+                {p.status === "pending" && (
+                  <>
+                    <button className="btn btn-success btn-sm" onClick={() => review(p.id, "approve")}>
+                      <Check size={14} /> Approve
+                    </button>
+                    <button className="btn btn-danger btn-sm" onClick={() => review(p.id, "reject")}>
+                      <X size={14} /> Reject
+                    </button>
+                  </>
+                )}
               </div>
-              {p.rationale && <div className="muted">{p.rationale}</div>}
-              {p.status === "pending" && (
+            </div>
+          ))}
+        </div>
+      )}
+
+      {selected && (
+        <div className="drawer-backdrop" onClick={() => setSelected(null)}>
+          <div className="drawer-panel stack" onClick={(e) => e.stopPropagation()}>
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <h3 style={{ margin: 0 }}>Proposal Details</h3>
+              <button className="btn btn-ghost btn-sm" onClick={() => setSelected(null)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="kanban-item stack" style={{ gap: 6 }}>
+              <div className="row">
+                <span className={`badge ${selected.status}`}>{selected.status}</span>
+                <span className="badge">{selected.target_entity_type}</span>
+                <span className="badge">{selected.operation}</span>
+              </div>
+              <div className="muted">Proposer: {selected.proposer_type}</div>
+              <div className="muted">
+                Created: {new Date(selected.created_at).toLocaleString()}
+              </div>
+              {selected.rationale && <div>{selected.rationale}</div>}
+            </div>
+
+            <div className="stack">
+              <strong>Requested Changes (Payload)</strong>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: 12,
+                  borderRadius: 8,
+                  background: "var(--code-bg)",
+                  border: "1px solid var(--border)",
+                  overflowX: "auto",
+                  fontSize: "0.78rem",
+                }}
+              >
+                {JSON.stringify(selected.payload_json, null, 2)}
+              </pre>
+            </div>
+
+            {selected.status === "pending" && (
+              <div className="stack">
+                <label className="muted">Review Note (optional)</label>
+                <input
+                  className="input"
+                  placeholder="Add an approval or rejection note..."
+                  value={reviewNote}
+                  onChange={(e) => setReviewNote(e.target.value)}
+                />
                 <div className="row">
-                  <button className="btn btn-success" onClick={() => review(p.id, "approve")}>
-                    <Check size={14} /> Approve
+                  <button className="btn btn-success" onClick={() => review(selected.id, "approve")}>
+                    <Check size={15} /> Approve Proposal
                   </button>
-                  <button className="btn btn-danger" onClick={() => review(p.id, "reject")}>
-                    <X size={14} /> Reject
+                  <button className="btn btn-danger" onClick={() => review(selected.id, "reject")}>
+                    <X size={15} /> Reject Proposal
                   </button>
                 </div>
+              </div>
+            )}
+
+            <div className="stack">
+              <strong>Related Audit History</strong>
+              {auditEvents.filter((e) => e.proposal_id === selected.id).length === 0 ? (
+                <div className="muted">No audit events recorded for this proposal yet.</div>
+              ) : (
+                auditEvents
+                  .filter((e) => e.proposal_id === selected.id)
+                  .map((ev) => (
+                    <div key={ev.id} className="kanban-item">
+                      <strong>{ev.action}</strong> •{" "}
+                      <span className="muted">{new Date(ev.created_at).toLocaleString()}</span>
+                    </div>
+                  ))
               )}
             </div>
-          ))
-        )}
-      </div>
-
-      <div className="card stack">
-        <h3 className="card-title">
-          <History size={18} color="#fbbf24" /> Immutable Audit Log ({auditEvents.length})
-        </h3>
-        {auditEvents.length === 0 ? (
-          <div className="muted">No audit events recorded.</div>
-        ) : (
-          auditEvents.map((ev) => (
-            <div key={ev.id} className="kanban-item stack" style={{ gap: 4 }}>
-              <div className="row" style={{ justifyContent: "space-between" }}>
-                <div>
-                  <span className="badge">{ev.entity_type}</span>{" "}
-                  <strong>{ev.action}</strong>
-                </div>
-                <span className="muted">{new Date(ev.created_at).toLocaleString()}</span>
-              </div>
-              <div className="muted" style={{ fontSize: "0.75rem" }}>
-                Entity: {ev.entity_id}
-              </div>
-            </div>
-          ))
-        )}
-      </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

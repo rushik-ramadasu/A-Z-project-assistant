@@ -1,17 +1,35 @@
-import { Activity, CheckCircle2, Clock, FileText, GitBranch, Layers } from "lucide-react";
+import {
+  Activity,
+  Bot,
+  CheckCircle2,
+  FolderKanban,
+  GitBranch,
+  Kanban,
+  ShieldCheck,
+} from "lucide-react";
 import type { AuditEvent, Project, ProjectContextSnapshot, Proposal } from "../types/models";
-import { GUIDANCE_MODULES } from "../types/models";
 
 interface DashboardViewProps {
   project: Project;
+  projects: Project[];
   context: ProjectContextSnapshot | null;
   proposals: Proposal[];
   auditEvents: AuditEvent[];
-  onNavigate: (tab: "guidance" | "tasks" | "research" | "governance") => void;
+  onNavigate: (
+    tab: "projects" | "guidance" | "tasks" | "proposals" | "sdlc" | "audit"
+  ) => void;
+}
+
+function getGreeting(): string {
+  const hr = new Date().getHours();
+  if (hr < 12) return "Good morning, Welcome back!";
+  if (hr < 17) return "Good afternoon, Welcome back!";
+  return "Good evening, Welcome back!";
 }
 
 export function DashboardView({
   project,
+  projects,
   context,
   proposals,
   auditEvents,
@@ -20,129 +38,185 @@ export function DashboardView({
   const tasks = context?.tasks ?? [];
   const doneTasks = tasks.filter((t) => t.status === "done").length;
   const progressPct = tasks.length ? Math.round((doneTasks / tasks.length) * 100) : 0;
-  const pendingCount = proposals.filter((p) => p.status === "pending").length;
-  const reqCount = context?.requirements.length ?? 0;
-  const validatedReqs =
-    context?.requirements.filter((r) => r.validation_status === "validated").length ?? 0;
+  const pendingProposals = proposals.filter((p) => p.status === "pending");
+  const reqs = context?.requirements ?? [];
+  const validatedReqs = reqs.filter((r) => r.validation_status === "validated").length;
+  const activeProjects = projects.filter((p) => p.status === "active").length;
+
+  const healthLabel =
+    tasks.length === 0 && reqs.length === 0
+      ? "Initializing"
+      : tasks.some((t) => t.status === "blocked")
+      ? "Needs Attention"
+      : "Healthy";
 
   return (
     <div className="stack">
-      <div className="grid-4">
-        <div className="card">
-          <div className="stat-label">Task Progress</div>
-          <div className="stat-value">{progressPct}%</div>
+      <div className="card row" style={{ justifyContent: "space-between" }}>
+        <div>
+          <h2 style={{ margin: "0 0 4px", fontSize: "1.35rem", letterSpacing: "-0.02em" }}>
+            {getGreeting()}
+          </h2>
           <div className="muted">
-            {doneTasks} / {tasks.length} accepted tasks done
+            Active workspace: <strong>{project.title}</strong> ({project.domain})
           </div>
         </div>
-        <div className="card">
-          <div className="stat-label">Requirements</div>
-          <div className="stat-value">{reqCount}</div>
-          <div className="muted">{validatedReqs} validated with passing tests</div>
-        </div>
-        <div className="card">
-          <div className="stat-label">Pending Proposals</div>
-          <div className="stat-value">{pendingCount}</div>
-          <div className="muted">Awaiting human approval</div>
-        </div>
-        <div className="card">
-          <div className="stat-label">Audit Events</div>
-          <div className="stat-value">{auditEvents.length}</div>
-          <div className="muted">Immutable state transitions</div>
+        <div className="row">
+          <button className="btn btn-primary" onClick={() => onNavigate("guidance")}>
+            <Bot size={15} /> Ask AI Assistant
+          </button>
+          <button className="btn" onClick={() => onNavigate("tasks")}>
+            <Kanban size={15} /> Task Board
+          </button>
+          <button className="btn" onClick={() => onNavigate("proposals")}>
+            <ShieldCheck size={15} /> Approvals ({pendingProposals.length})
+          </button>
         </div>
       </div>
 
+      {/* Real Workspace Statistics */}
+      <div className="grid-4">
+        <div className="card">
+          <div className="stat-label">Total / Active Projects</div>
+          <div className="stat-value">
+            {projects.length} <span className="muted" style={{ fontSize: "1rem" }}>/ {activeProjects}</span>
+          </div>
+          <div className="muted">Owned workspaces</div>
+        </div>
+        <div className="card">
+          <div className="stat-label">Completed Tasks</div>
+          <div className="stat-value">
+            {doneTasks} <span className="muted" style={{ fontSize: "1rem" }}>/ {tasks.length}</span>
+          </div>
+          <div className="muted">{progressPct}% completion</div>
+        </div>
+        <div className="card">
+          <div className="stat-label">Pending Approvals</div>
+          <div className="stat-value">{pendingProposals.length}</div>
+          <div className="muted">Awaiting your review</div>
+        </div>
+        <div className="card">
+          <div className="stat-label">Project Health</div>
+          <div className="stat-value" style={{ fontSize: "1.35rem", marginTop: 10 }}>
+            <span className={`badge ${healthLabel === "Healthy" ? "approved" : "pending"}`}>
+              {healthLabel}
+            </span>
+          </div>
+          <div className="muted">
+            {validatedReqs} / {reqs.length} requirements validated
+          </div>
+        </div>
+      </div>
+
+      {/* Progress Visualization + Pending Proposals */}
       <div className="grid-2">
         <div className="card stack">
-          <h3 className="card-title">
-            <Layers size={18} color="#818cf8" /> Project Context Summary
-          </h3>
-          <div className="muted">
-            <strong>Domain:</strong> {project.domain} &nbsp;|&nbsp; <strong>Status:</strong>{" "}
-            <span className="badge">{project.status}</span>
-            {project.target_deadline && (
-              <>
-                {" "}
-                &nbsp;|&nbsp; <strong>Deadline:</strong> {project.target_deadline}
-              </>
-            )}
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <h3 className="card-title" style={{ margin: 0 }}>
+              <FolderKanban size={17} color="var(--accent)" /> Project Progress Breakdown
+            </h3>
+            <span className="badge">{progressPct}%</span>
           </div>
-          <p className="muted" style={{ margin: 0 }}>
-            {project.description || "No project description provided yet."}
-          </p>
-          <div className="row">
-            <button className="btn btn-primary" onClick={() => onNavigate("guidance")}>
-              Open Guidance &amp; Task Mode
-            </button>
-            <button className="btn" onClick={() => onNavigate("tasks")}>
-              <Clock size={15} /> Task Board
-            </button>
-            <button className="btn" onClick={() => onNavigate("governance")}>
-              <CheckCircle2 size={15} /> Review Proposals ({pendingCount})
-            </button>
+          <div className="progress-track">
+            <div className="progress-fill" style={{ width: `${progressPct}%` }} />
+          </div>
+          <div className="grid-2" style={{ gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <div className="kanban-item">
+              <div className="stat-label">Requirements</div>
+              <strong>{reqs.length} accepted</strong>
+            </div>
+            <div className="kanban-item">
+              <div className="stat-label">Architecture Decisions</div>
+              <strong>{context?.decisions.length ?? 0} recorded</strong>
+            </div>
+            <div className="kanban-item">
+              <div className="stat-label">Test Cases</div>
+              <strong>{context?.test_cases.length ?? 0} linked</strong>
+            </div>
+            <div className="kanban-item">
+              <div className="stat-label">Skills Tracked</div>
+              <strong>{context?.skills.length ?? 0} skills</strong>
+            </div>
           </div>
         </div>
 
         <div className="card stack">
-          <h3 className="card-title">
-            <GitBranch size={18} color="#38bdf8" /> GitHub-Backed SDLC Status
-          </h3>
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <h3 className="card-title" style={{ margin: 0 }}>
+              <CheckCircle2 size={17} color="var(--green)" /> Pending Proposals
+            </h3>
+            <button className="btn btn-sm" onClick={() => onNavigate("proposals")}>
+              View All
+            </button>
+          </div>
+          {pendingProposals.length === 0 ? (
+            <div className="muted">
+              No pending proposals. Draft proposals via the AI Assistant or Task Board.
+            </div>
+          ) : (
+            pendingProposals.slice(0, 4).map((p) => (
+              <div key={p.id} className="kanban-item row" style={{ justifyContent: "space-between" }}>
+                <div>
+                  <span className="badge pending">{p.target_entity_type}</span>{" "}
+                  <strong>{String(p.payload_json.code ?? p.operation)}</strong>{" "}
+                  <span className="muted">{String(p.payload_json.title ?? "")}</span>
+                </div>
+                <button className="btn btn-sm" onClick={() => onNavigate("proposals")}>
+                  Review
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* Recent Activity & GitHub SDLC */}
+      <div className="grid-2">
+        <div className="card stack">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <h3 className="card-title" style={{ margin: 0 }}>
+              <Activity size={17} color="var(--amber)" /> Recent Project Activity
+            </h3>
+            <button className="btn btn-sm" onClick={() => onNavigate("audit")}>
+              Audit Logs
+            </button>
+          </div>
+          {auditEvents.length === 0 ? (
+            <div className="muted">No audit events recorded yet.</div>
+          ) : (
+            auditEvents.slice(0, 5).map((ev) => (
+              <div key={ev.id} className="row" style={{ justifyContent: "space-between" }}>
+                <div>
+                  <span className="badge">{ev.entity_type}</span> <strong>{ev.action}</strong>
+                </div>
+                <span className="muted" style={{ fontSize: "0.78rem" }}>
+                  {new Date(ev.created_at).toLocaleString()}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="card stack">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <h3 className="card-title" style={{ margin: 0 }}>
+              <GitBranch size={17} color="var(--accent-2)" /> GitHub SDLC Tracker
+            </h3>
+            <button className="btn btn-sm" onClick={() => onNavigate("sdlc")}>
+              Open Tracker
+            </button>
+          </div>
           <div className="muted">
-            Repository linking, commit/PR reference parsing (<code>TSK-xxx</code> /{" "}
-            <code>REQ-xxx</code>), CI run ingestion, and drift alerts are modeled in the backend
-            schema and will sync automatically in Increment 6.
+            Repository activity, branch staleness, and <code>TSK-xxx</code> /{" "}
+            <code>REQ-xxx</code> commit linking are ready for Increment 6 sync.
           </div>
           <div className="row">
             <span className="badge">Schema Ready</span>
-            <span className="badge">Proposal-Gated Updates</span>
-            <span className="badge">Untrusted Input Guarded</span>
+            <span className="badge">
+              {reqs.filter((r) => r.validation_status !== "validated").length} Untested Requirements
+            </span>
           </div>
         </div>
-      </div>
-
-      <div className="card stack">
-        <h3 className="card-title">
-          <FileText size={18} color="#22c55e" /> 10-Module End-to-End Guidance Architecture
-        </h3>
-        <div className="grid-4">
-          {GUIDANCE_MODULES.map((m) => (
-            <div
-              key={m.id}
-              className="kanban-item"
-              style={{ cursor: "pointer" }}
-              onClick={() => onNavigate("guidance")}
-            >
-              <div style={{ fontWeight: 600, fontSize: "0.85rem" }}>
-                {m.id}. {m.name}
-              </div>
-              <div className="muted" style={{ fontSize: "0.78rem", marginTop: 4 }}>
-                {m.desc}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="card stack">
-        <h3 className="card-title">
-          <Activity size={18} color="#fbbf24" /> Recent Audit Activity
-        </h3>
-        {auditEvents.length === 0 ? (
-          <div className="muted">No audit events yet.</div>
-        ) : (
-          <div className="stack">
-            {auditEvents.slice(0, 5).map((ev) => (
-              <div key={ev.id} className="row" style={{ justifyContent: "space-between" }}>
-                <div>
-                  <span className="badge">{ev.entity_type}</span>{" "}
-                  <strong>{ev.action}</strong>{" "}
-                  <span className="muted">({ev.entity_id.slice(0, 8)}...)</span>
-                </div>
-                <span className="muted">{new Date(ev.created_at).toLocaleString()}</span>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
     </div>
   );

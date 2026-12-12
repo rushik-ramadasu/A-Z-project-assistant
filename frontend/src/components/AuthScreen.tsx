@@ -1,14 +1,20 @@
 import { useState } from "react";
-import { ShieldCheck } from "lucide-react";
+import { ShieldCheck, X } from "lucide-react";
 import { api, setStoredToken } from "../api/client";
 import type { User } from "../types/models";
 
 interface AuthScreenProps {
+  initialMode?: "login" | "register";
+  onClose?: () => void;
   onAuthenticated: (user: User) => void;
 }
 
-export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+export function AuthScreen({
+  initialMode = "login",
+  onClose,
+  onAuthenticated,
+}: AuthScreenProps) {
+  const [mode, setMode] = useState<"login" | "register">(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
@@ -34,81 +40,108 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   }
 
   return (
-    <div className="auth-wrap">
-      <div className="card auth-card stack">
+    <div className="card stack" style={{ boxShadow: "var(--shadow-lg)" }}>
+      <div className="row" style={{ justifyContent: "space-between" }}>
         <div className="brand">
-          <ShieldCheck size={22} color="#818cf8" />
+          <div className="brand-icon">
+            <ShieldCheck size={18} color="#fff" />
+          </div>
           <div>
             <div>A-Z Project Assistant</div>
-            <div className="brand-sub">Context-Aware SDLC Guidance &amp; Governance</div>
+            <div className="brand-sub">Sign in to your workspace</div>
           </div>
         </div>
-
-        <div className="row">
+        {onClose && (
           <button
             type="button"
-            className={`btn ${mode === "login" ? "btn-primary" : ""}`}
-            onClick={() => setMode("login")}
+            className="btn btn-ghost btn-sm"
+            onClick={onClose}
+            aria-label="Close modal"
           >
-            Sign In
+            <X size={16} />
           </button>
-          <button
-            type="button"
-            className={`btn ${mode === "register" ? "btn-primary" : ""}`}
-            onClick={() => setMode("register")}
-          >
-            Create Account
-          </button>
-        </div>
-
-        {error && <div className="error-banner">{error}</div>}
-
-        <form onSubmit={handleSubmit} className="stack">
-          {mode === "register" && (
-            <div>
-              <label className="muted">Full Name</label>
-              <input
-                className="input"
-                type="text"
-                required
-                minLength={2}
-                placeholder="e.g. Rushi"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-              />
-            </div>
-          )}
-
-          <div>
-            <label className="muted">Email</label>
-            <input
-              className="input"
-              type="email"
-              required
-              placeholder="you@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </div>
-
-          <div>
-            <label className="muted">Password</label>
-            <input
-              className="input"
-              type="password"
-              required
-              minLength={8}
-              placeholder="Minimum 8 characters"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </div>
-
-          <button className="btn btn-primary" type="submit" disabled={loading}>
-            {loading ? "Please wait..." : mode === "login" ? "Sign In" : "Register & Continue"}
-          </button>
-        </form>
+        )}
       </div>
+
+      <div className="row">
+        <button
+          type="button"
+          className={`btn btn-sm ${mode === "login" ? "btn-primary" : ""}`}
+          style={{ flex: 1 }}
+          onClick={() => setMode("login")}
+        >
+          Sign In
+        </button>
+        <button
+          type="button"
+          className={`btn btn-sm ${mode === "register" ? "btn-primary" : ""}`}
+          style={{ flex: 1 }}
+          onClick={() => setMode("register")}
+        >
+          Create Account
+        </button>
+      </div>
+
+      {error && <div className="error-banner">{error}</div>}
+
+      <form onSubmit={handleSubmit} className="stack">
+        {mode === "register" && (
+          <div>
+            <label htmlFor="auth-name" className="muted">
+              Full Name
+            </label>
+            <input
+              id="auth-name"
+              className="input"
+              type="text"
+              required
+              minLength={2}
+              placeholder="e.g. Rushik Ramadasu"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+            />
+          </div>
+        )}
+
+        <div>
+          <label htmlFor="auth-email" className="muted">
+            Email
+          </label>
+          <input
+            id="auth-email"
+            className="input"
+            type="email"
+            required
+            placeholder="you@example.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </div>
+
+        <div>
+          <label htmlFor="auth-password" className="muted">
+            Password
+          </label>
+          <input
+            id="auth-password"
+            className="input"
+            type="password"
+            required
+            minLength={8}
+            placeholder="Minimum 8 characters"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </div>
+
+        <button className="btn btn-primary" type="submit" disabled={loading}>
+          {loading
+            ? "Please wait..."
+            : mode === "login"
+            ? "Sign In to Workspace"
+            : "Create Account & Continue"}
+        </button>
+      </form>
     </div>
   );
 }
