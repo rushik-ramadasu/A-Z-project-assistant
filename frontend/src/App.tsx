@@ -369,6 +369,7 @@ export default function App() {
               <SDLCTrackerView
                 project={activeProject}
                 context={context}
+                onRefreshProject={refreshProjectData}
                 onNotify={notify}
               />
             )}

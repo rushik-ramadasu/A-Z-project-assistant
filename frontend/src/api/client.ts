@@ -1,6 +1,8 @@
 import type {
   AuditEvent,
+  GitHubImportContextResponse,
   GitHubSDLCStatus,
+  GuidanceQueryResponse,
   Project,
   ProjectContextSnapshot,
   Proposal,
@@ -172,6 +174,29 @@ export const api = {
   unlinkGitHubRepo(projectId: string): Promise<void> {
     return request<void>(`/api/v1/projects/${projectId}/github/link`, {
       method: "DELETE",
+    });
+  },
+  importGitHubContext(
+    projectId: string,
+    github_token?: string
+  ): Promise<GitHubImportContextResponse> {
+    return request<GitHubImportContextResponse>(
+      `/api/v1/projects/${projectId}/github/import-context`,
+      {
+        method: "POST",
+        body: JSON.stringify({ github_token: github_token || null }),
+      }
+    );
+  },
+  queryGuidance(
+    projectId: string,
+    prompt: string,
+    module_id?: number | null,
+    propose_changes = true
+  ): Promise<GuidanceQueryResponse> {
+    return request<GuidanceQueryResponse>(`/api/v1/projects/${projectId}/guidance/query`, {
+      method: "POST",
+      body: JSON.stringify({ prompt, module_id: module_id ?? null, propose_changes }),
     });
   },
 };

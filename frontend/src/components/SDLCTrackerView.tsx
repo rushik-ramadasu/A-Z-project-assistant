@@ -17,10 +17,16 @@ import type { GitHubSDLCStatus, Project, ProjectContextSnapshot } from "../types
 interface SDLCTrackerViewProps {
   project: Project;
   context: ProjectContextSnapshot | null;
+  onRefreshProject: () => Promise<void>;
   onNotify: (type: "success" | "error", msg: string) => void;
 }
 
-export function SDLCTrackerView({ project, context, onNotify }: SDLCTrackerViewProps) {
+export function SDLCTrackerView({
+  project,
+  context,
+  onRefreshProject,
+  onNotify,
+}: SDLCTrackerViewProps) {
   const [sdlc, setSdlc] = useState<GitHubSDLCStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -83,6 +89,22 @@ export function SDLCTrackerView({ project, context, onNotify }: SDLCTrackerViewP
     }
   }
 
+  async function handleImportContext() {
+    setSyncing(true);
+    setError(null);
+    try {
+      const res = await api.importGitHubContext(project.id, ghToken.trim());
+      await onRefreshProject();
+      onNotify("success", res.message);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to import repo context";
+      setError(msg);
+      onNotify("error", msg);
+    } finally {
+      setSyncing(false);
+    }
+  }
+
   async function handleUnlink() {
     setSyncing(true);
     setError(null);
@@ -119,6 +141,9 @@ export function SDLCTrackerView({ project, context, onNotify }: SDLCTrackerViewP
           </div>
           {repo && (
             <div className="row">
+              <button className="btn btn-primary btn-sm" onClick={handleImportContext} disabled={syncing}>
+                <Link2 size={14} /> Import into Project
+              </button>
               <button className="btn btn-sm" onClick={handleSync} disabled={syncing}>
                 <RefreshCw size={14} /> {syncing ? "Syncing..." : "Sync Now"}
               </button>

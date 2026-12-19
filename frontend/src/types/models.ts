@@ -221,6 +221,42 @@ export interface GitHubSDLCStatus {
   drift_alerts: SDLCDriftAlert[];
 }
 
+export interface GitHubImportContextResponse {
+  proposals_created: number;
+  task_proposals: number;
+  skill_proposals: number;
+  artifact_proposals: number;
+  message: string;
+}
+
+export interface GuidanceQueryResponse {
+  module_id: number;
+  module_name: string;
+  provider: string;
+  answer: string;
+  signals: {
+    requirements_total: number;
+    requirements_validated: number;
+    tasks_total: number;
+    tasks_done: number;
+    tasks_blocked: number;
+    task_completion_pct: number;
+    skills_with_gap: number;
+    github_repo: string | null;
+    github_open_issues: number;
+    github_open_prs: number;
+    github_failing_ci: number;
+    open_drift_alerts: number;
+  };
+  staged_proposal: {
+    id: string;
+    target_entity_type: string;
+    operation: string;
+    payload_json: Record<string, unknown>;
+    rationale: string;
+  } | null;
+}
+
 export const GUIDANCE_MODULES = [
   { id: 1, name: "Idea & Requirement Analysis", desc: "Idea validation + requirements analysis" },
   { id: 2, name: "Literature Review & Research", desc: "Literature survey + existing work + research gaps" },

@@ -7,20 +7,26 @@ import httpx
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.models.context import Requirement, Task, TestCase
+from app.models.context import Artifact, Requirement, Skill, Task, TestCase
 from app.models.enums import (
     ActorType,
     ApprovalState,
+    ArtifactType,
     CIConclusion,
     DriftAlertStatus,
     DriftAlertType,
     DriftSeverity,
     IssueState,
     PRState,
+    ProposalOperation,
+    ProposalStatus,
+    ProposerType,
+    TargetEntityType,
     TaskStatus,
     TestExecutionStatus,
     ValidationStatus,
 )
+from app.models.governance import Proposal
 from app.models.github_sdlc import (
     GitHubBranch,
     GitHubCIRun,
@@ -205,7 +211,13 @@ def sync_repository(
     repo.html_url = repo_meta.get("html_url", repo.html_url)
 
     branches_raw = _gh_get(f"{base_url}/branches", headers, {"per_page": 20})
-    commits_raw = _gh_get(f"{base_url}/commits", headers, {"per_page": 25})
+    try:
+        commits_raw = _gh_get(f"{base_url}/commits", headers, {"per_page": 25})
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 409:  # empty repository
+            commits_raw = []
+        else:
+            raise
     prs_raw = _gh_get(f"{base_url}/pulls", headers, {"state": "all", "per_page": 20})
     issues_raw = _gh_get(f"{base_url}/issues", headers, {"state": "all", "per_page": 20})
 
@@ -491,5 +503,204 @@ def get_sdlc_status(db: Session, project: Project) -> dict:
                 .where(SDLCDriftAlert.project_id == project.id)
                 .order_by(SDLCDriftAlert.created_at.desc())
             ).all()
+        ),
+    }
+
+
+def import_repo_context_proposals(
+    db: Session,
+    project: Project,
+    user: User,
+    github_token: str | None = None,
+) -> dict:
+    """Draft structured Proposals (Tasks, Skills, Artifact) from the linked GitHub repo.
+
+    Preserves human-in-the-loop governance: nothing is committed to authoritative
+    context tables until the user approves the staged proposals.
+    """
+    repo = _get_repo_for_project(db, project.id)
+    if repo is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Link a GitHub repository first before importing context.",
+        )
+
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "A-Z-Project-Assistant",
+    }
+    if github_token:
+        headers["Authorization"] = f"Bearer {github_token}"
+    base_url = f"https://api.github.com/repos/{repo.owner}/{repo.repo_name}"
+
+    existing_tasks = db.scalars(
+        select(Task).where(Task.project_id == project.id)
+    ).all()
+    existing_task_titles = {t.title.strip().lower() for t in existing_tasks}
+    existing_task_codes = {t.code.upper() for t in existing_tasks}
+
+    pending_props = db.scalars(
+        select(Proposal).where(
+            Proposal.project_id == project.id,
+            Proposal.status == ProposalStatus.PENDING,
+        )
+    ).all()
+    for p in pending_props:
+        if p.target_entity_type == TargetEntityType.TASK:
+            t_title = str((p.payload_json or {}).get("title", "")).strip().lower()
+            t_code = str((p.payload_json or {}).get("code", "")).upper()
+            if t_title:
+                existing_task_titles.add(t_title)
+            if t_code:
+                existing_task_codes.add(t_code)
+
+    existing_skills = {
+        s.name.strip().lower()
+        for s in db.scalars(select(Skill).where(Skill.project_id == project.id)).all()
+    }
+    for p in pending_props:
+        if p.target_entity_type == TargetEntityType.SKILL:
+            s_name = str((p.payload_json or {}).get("name", "")).strip().lower()
+            if s_name:
+                existing_skills.add(s_name)
+
+    existing_artifacts = {
+        a.uri_or_path.strip().lower()
+        for a in db.scalars(select(Artifact).where(Artifact.project_id == project.id)).all()
+    }
+    for p in pending_props:
+        if p.target_entity_type == TargetEntityType.ARTIFACT:
+            uri = str((p.payload_json or {}).get("uri_or_path", "")).strip().lower()
+            if uri:
+                existing_artifacts.add(uri)
+
+    task_count = 0
+    skill_count = 0
+    artifact_count = 0
+
+    # 1. Stage Task proposals from open GitHub issues
+    open_issues = db.scalars(
+        select(GitHubIssue).where(
+            GitHubIssue.repository_id == repo.id,
+            GitHubIssue.state == IssueState.OPEN,
+        )
+    ).all()
+    next_num = len(existing_tasks) + 1
+    for issue in open_issues:
+        clean_title = issue.title.strip()[:200]
+        if not clean_title or clean_title.lower() in existing_task_titles:
+            continue
+        code = f"TSK-{next_num:03d}"
+        while code in existing_task_codes:
+            next_num += 1
+            code = f"TSK-{next_num:03d}"
+        existing_task_codes.add(code)
+        existing_task_titles.add(clean_title.lower())
+
+        db.add(
+            Proposal(
+                project_id=project.id,
+                created_by_user_id=user.id,
+                proposer_type=ProposerType.GITHUB_SYNC,
+                target_entity_type=TargetEntityType.TASK,
+                operation=ProposalOperation.CREATE,
+                payload_json={
+                    "code": code,
+                    "title": clean_title,
+                    "description": f"Imported from GitHub issue #{issue.issue_number} ({repo.owner}/{repo.repo_name}).",
+                    "phase": "implementation",
+                    "estimated_hours": 3.0,
+                },
+                rationale=f"Imported from open GitHub Issue #{issue.issue_number} (untrusted external data — review before approving).",
+                status=ProposalStatus.PENDING,
+            )
+        )
+        task_count += 1
+        next_num += 1
+
+    # 2. Stage Skill proposals from repository languages (best-effort)
+    languages: dict[str, int] = {}
+    try:
+        lang_resp = _gh_get(f"{base_url}/languages", headers)
+        if isinstance(lang_resp, dict):
+            languages = lang_resp
+    except Exception:
+        languages = {}
+
+    for lang_name in list(languages.keys())[:5]:
+        if lang_name.strip().lower() in existing_skills:
+            continue
+        existing_skills.add(lang_name.strip().lower())
+        db.add(
+            Proposal(
+                project_id=project.id,
+                created_by_user_id=user.id,
+                proposer_type=ProposerType.GITHUB_SYNC,
+                target_entity_type=TargetEntityType.SKILL,
+                operation=ProposalOperation.CREATE,
+                payload_json={
+                    "name": lang_name[:120],
+                    "category": "language",
+                    "current_level": 2,
+                    "target_level": 4,
+                    "learning_priority": 1.0,
+                },
+                rationale=f"Detected in {repo.owner}/{repo.repo_name} GitHub repository languages.",
+                status=ProposalStatus.PENDING,
+            )
+        )
+        skill_count += 1
+
+    # 3. Stage Artifact proposal for the repository itself
+    if repo.html_url.strip().lower() not in existing_artifacts:
+        db.add(
+            Proposal(
+                project_id=project.id,
+                created_by_user_id=user.id,
+                proposer_type=ProposerType.GITHUB_SYNC,
+                target_entity_type=TargetEntityType.ARTIFACT,
+                operation=ProposalOperation.CREATE,
+                payload_json={
+                    "title": f"GitHub Repository: {repo.owner}/{repo.repo_name}",
+                    "artifact_type": ArtifactType.CODE_REF.value,
+                    "uri_or_path": repo.html_url,
+                    "summary": (
+                        f"Linked repository on branch '{repo.default_branch}'. "
+                        f"Detected languages: {', '.join(list(languages.keys())[:5]) or 'unknown'}."
+                    ),
+                },
+                rationale="Repository code reference imported from GitHub SDLC Tracker.",
+                status=ProposalStatus.PENDING,
+            )
+        )
+        artifact_count += 1
+
+    total = task_count + skill_count + artifact_count
+    if total > 0:
+        record_audit_event(
+            db,
+            project_id=project.id,
+            actor_user_id=user.id,
+            actor_type=ActorType.USER,
+            entity_type="github_repository",
+            entity_id=repo.id,
+            action="github_context_proposals_created",
+            after_state={
+                "task_proposals": task_count,
+                "skill_proposals": skill_count,
+                "artifact_proposals": artifact_count,
+            },
+        )
+        db.commit()
+
+    return {
+        "proposals_created": total,
+        "task_proposals": task_count,
+        "skill_proposals": skill_count,
+        "artifact_proposals": artifact_count,
+        "message": (
+            f"Staged {total} proposal(s) from {repo.owner}/{repo.repo_name} for your review."
+            if total > 0
+            else "All open issues, languages, and repo reference are already in your project or pending review."
         ),
     }

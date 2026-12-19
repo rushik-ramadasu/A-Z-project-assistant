@@ -129,3 +129,11 @@ class GitHubSDLCStatusResponse(BaseModel):
     issues: list[GitHubIssueRead]
     ci_runs: list[GitHubCIRunRead]
     drift_alerts: list[SDLCDriftAlertRead]
+
+
+class GitHubImportContextResponse(BaseModel):
+    proposals_created: int
+    task_proposals: int
+    skill_proposals: int
+    artifact_proposals: int
+    message: str
