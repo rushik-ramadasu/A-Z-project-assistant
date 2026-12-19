@@ -28,6 +28,30 @@ export function ProposalsAuditView({
     [proposals, statusFilter]
   );
 
+  const pendingProposals = useMemo(
+    () => proposals.filter((p) => p.status === "pending"),
+    [proposals]
+  );
+
+  async function approveAllPending() {
+    let ok = 0;
+    let blocked = 0;
+    for (const p of pendingProposals) {
+      try {
+        await api.approveProposal(projectId, p.id, "Bulk approved");
+        ok += 1;
+      } catch {
+        blocked += 1;
+      }
+    }
+    await onRefresh();
+    if (blocked > 0) {
+      onNotify("error", `Approved ${ok}, blocked ${blocked} (review rules/dependencies).`);
+    } else {
+      onNotify("success", `Approved all ${ok} pending proposal(s).`);
+    }
+  }
+
   async function review(id: string, action: "approve" | "reject") {
     try {
       if (action === "approve") {
@@ -55,6 +79,11 @@ export function ProposalsAuditView({
           </div>
         </div>
         <div className="row">
+          {pendingProposals.length > 1 && (
+            <button className="btn btn-success btn-sm" onClick={approveAllPending}>
+              <Check size={14} /> Approve All ({pendingProposals.length})
+            </button>
+          )}
           {(["all", "pending", "approved", "rejected"] as const).map((s) => (
             <button
               key={s}

@@ -318,6 +318,7 @@ export default function App() {
               setActiveProjectId(created.id);
               setTab("overview");
             }}
+            onProjectsChanged={loadProjects}
             onNotify={notify}
           />
         ) : (

@@ -1,13 +1,23 @@
+import { useEffect, useState } from "react";
 import {
   Activity,
   Bot,
   CheckCircle2,
+  Compass,
   FolderKanban,
   GitBranch,
   Kanban,
   ShieldCheck,
 } from "lucide-react";
-import type { AuditEvent, Project, ProjectContextSnapshot, Proposal } from "../types/models";
+import { api } from "../api/client";
+import type {
+  AuditEvent,
+  GitHubSDLCStatus,
+  PlanningSummary,
+  Project,
+  ProjectContextSnapshot,
+  Proposal,
+} from "../types/models";
 
 interface DashboardViewProps {
   project: Project;
@@ -35,18 +45,39 @@ export function DashboardView({
   auditEvents,
   onNavigate,
 }: DashboardViewProps) {
+  const [planning, setPlanning] = useState<PlanningSummary | null>(null);
+  const [sdlc, setSdlc] = useState<GitHubSDLCStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      api.getPlanningSummary(project.id).catch(() => null),
+      api.getGitHubSDLC(project.id).catch(() => null),
+    ]).then(([p, g]) => {
+      if (!active) return;
+      setPlanning(p);
+      setSdlc(g);
+    });
+    return () => {
+      active = false;
+    };
+  }, [project.id, context, proposals.length]);
+
   const tasks = context?.tasks ?? [];
   const doneTasks = tasks.filter((t) => t.status === "done").length;
-  const progressPct = tasks.length ? Math.round((doneTasks / tasks.length) * 100) : 0;
+  const progressPct =
+    planning?.weighted_progress_pct ??
+    (tasks.length ? Math.round((doneTasks / tasks.length) * 100) : 0);
   const pendingProposals = proposals.filter((p) => p.status === "pending");
   const reqs = context?.requirements ?? [];
   const validatedReqs = reqs.filter((r) => r.validation_status === "validated").length;
   const activeProjects = projects.filter((p) => p.status === "active").length;
+  const repo = sdlc?.repository ?? null;
 
   const healthLabel =
     tasks.length === 0 && reqs.length === 0
       ? "Initializing"
-      : tasks.some((t) => t.status === "blocked")
+      : planning?.has_cycle || tasks.some((t) => t.status === "blocked")
       ? "Needs Attention"
       : "Healthy";
 
@@ -79,41 +110,76 @@ export function DashboardView({
         <div className="card">
           <div className="stat-label">Total / Active Projects</div>
           <div className="stat-value">
-            {projects.length} <span className="muted" style={{ fontSize: "1rem" }}>/ {activeProjects}</span>
+            {projects.length}{" "}
+            <span className="muted" style={{ fontSize: "1rem" }}>
+              / {activeProjects}
+            </span>
           </div>
           <div className="muted">Owned workspaces</div>
         </div>
         <div className="card">
-          <div className="stat-label">Completed Tasks</div>
-          <div className="stat-value">
-            {doneTasks} <span className="muted" style={{ fontSize: "1rem" }}>/ {tasks.length}</span>
+          <div className="stat-label">Weighted Progress</div>
+          <div className="stat-value">{progressPct}%</div>
+          <div className="muted">
+            {doneTasks} / {tasks.length} tasks • {planning?.remaining_hours ?? 0}h left
           </div>
-          <div className="muted">{progressPct}% completion</div>
         </div>
         <div className="card">
-          <div className="stat-label">Pending Approvals</div>
-          <div className="stat-value">{pendingProposals.length}</div>
-          <div className="muted">Awaiting your review</div>
+          <div className="stat-label">Req Test Coverage</div>
+          <div className="stat-value">{planning?.req_test_coverage_pct ?? 0}%</div>
+          <div className="muted">
+            {validatedReqs} / {reqs.length} validated
+          </div>
         </div>
         <div className="card">
           <div className="stat-label">Project Health</div>
-          <div className="stat-value" style={{ fontSize: "1.35rem", marginTop: 10 }}>
+          <div className="stat-value" style={{ fontSize: "1.3rem", marginTop: 10 }}>
             <span className={`badge ${healthLabel === "Healthy" ? "approved" : "pending"}`}>
               {healthLabel}
             </span>
           </div>
           <div className="muted">
-            {validatedReqs} / {reqs.length} requirements validated
+            {planning?.schedule_risk_ratio !== null && planning?.schedule_risk_ratio !== undefined
+              ? `Risk ratio: ${planning.schedule_risk_ratio}x`
+              : `${pendingProposals.length} pending approvals`}
           </div>
         </div>
       </div>
 
-      {/* Progress Visualization + Pending Proposals */}
+      {/* Deterministic Next-Step Recommendations + Progress Breakdown */}
       <div className="grid-2">
         <div className="card stack">
           <div className="row" style={{ justifyContent: "space-between" }}>
             <h3 className="card-title" style={{ margin: 0 }}>
-              <FolderKanban size={17} color="var(--accent)" /> Project Progress Breakdown
+              <Compass size={17} color="var(--accent)" /> Recommended Next Tasks (DAG Engine)
+            </h3>
+            <span className={`badge ${planning?.has_cycle ? "rejected" : "approved"}`}>
+              {planning?.has_cycle ? "Cycle Detected" : "DAG Valid"}
+            </span>
+          </div>
+          {!planning || planning.recommended_tasks.length === 0 ? (
+            <div className="muted">
+              No feasible open tasks yet. Add tasks on the Task Board or import issues from GitHub.
+            </div>
+          ) : (
+            planning.recommended_tasks.slice(0, 4).map((t) => (
+              <div key={t.id} className="kanban-item row" style={{ justifyContent: "space-between" }}>
+                <div>
+                  <span className="badge">{t.code}</span> <strong>{t.title}</strong>
+                  <div className="muted" style={{ fontSize: "0.75rem" }}>
+                    {t.estimated_hours}h est. • unlocks {t.unlocks_count} task(s)
+                  </div>
+                </div>
+                <span className="badge violet">Score {t.score}</span>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="card stack">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <h3 className="card-title" style={{ margin: 0 }}>
+              <FolderKanban size={17} color="var(--accent)" /> Context Snapshot
             </h3>
             <span className="badge">{progressPct}%</span>
           </div>
@@ -139,19 +205,22 @@ export function DashboardView({
             </div>
           </div>
         </div>
+      </div>
 
+      {/* Pending Proposals & Real GitHub SDLC */}
+      <div className="grid-2">
         <div className="card stack">
           <div className="row" style={{ justifyContent: "space-between" }}>
             <h3 className="card-title" style={{ margin: 0 }}>
-              <CheckCircle2 size={17} color="var(--green)" /> Pending Proposals
+              <CheckCircle2 size={17} color="var(--green)" /> Pending Proposals ({pendingProposals.length})
             </h3>
             <button className="btn btn-sm" onClick={() => onNavigate("proposals")}>
-              View All
+              Review All
             </button>
           </div>
           {pendingProposals.length === 0 ? (
             <div className="muted">
-              No pending proposals. Draft proposals via the AI Assistant or Task Board.
+              No pending proposals. Draft proposals via the AI Assistant or GitHub SDLC import.
             </div>
           ) : (
             pendingProposals.slice(0, 4).map((p) => (
@@ -168,34 +237,6 @@ export function DashboardView({
             ))
           )}
         </div>
-      </div>
-
-      {/* Recent Activity & GitHub SDLC */}
-      <div className="grid-2">
-        <div className="card stack">
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <h3 className="card-title" style={{ margin: 0 }}>
-              <Activity size={17} color="var(--amber)" /> Recent Project Activity
-            </h3>
-            <button className="btn btn-sm" onClick={() => onNavigate("audit")}>
-              Audit Logs
-            </button>
-          </div>
-          {auditEvents.length === 0 ? (
-            <div className="muted">No audit events recorded yet.</div>
-          ) : (
-            auditEvents.slice(0, 5).map((ev) => (
-              <div key={ev.id} className="row" style={{ justifyContent: "space-between" }}>
-                <div>
-                  <span className="badge">{ev.entity_type}</span> <strong>{ev.action}</strong>
-                </div>
-                <span className="muted" style={{ fontSize: "0.78rem" }}>
-                  {new Date(ev.created_at).toLocaleString()}
-                </span>
-              </div>
-            ))
-          )}
-        </div>
 
         <div className="card stack">
           <div className="row" style={{ justifyContent: "space-between" }}>
@@ -206,17 +247,55 @@ export function DashboardView({
               Open Tracker
             </button>
           </div>
-          <div className="muted">
-            Repository activity, branch staleness, and <code>TSK-xxx</code> /{" "}
-            <code>REQ-xxx</code> commit linking are ready for Increment 6 sync.
-          </div>
-          <div className="row">
-            <span className="badge">Schema Ready</span>
-            <span className="badge">
-              {reqs.filter((r) => r.validation_status !== "validated").length} Untested Requirements
-            </span>
-          </div>
+          {repo ? (
+            <div className="stack" style={{ gap: 8 }}>
+              <div className="row">
+                <span className="badge approved">Connected</span>
+                <strong>
+                  {repo.owner}/{repo.repo_name}
+                </strong>
+              </div>
+              <div className="row">
+                <span className="badge">{sdlc?.commits.length ?? 0} commits</span>
+                <span className="badge">{sdlc?.pull_requests.length ?? 0} PRs</span>
+                <span className="badge">{sdlc?.issues.length ?? 0} issues</span>
+                <span className={`badge ${(sdlc?.drift_alerts.length ?? 0) > 0 ? "pending" : "approved"}`}>
+                  {sdlc?.drift_alerts.length ?? 0} drift alerts
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="muted">
+              No GitHub repository linked yet. Connect one in SDLC Tracker to import issues,
+              skills, and track drift automatically.
+            </div>
+          )}
         </div>
+      </div>
+
+      <div className="card stack">
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <h3 className="card-title" style={{ margin: 0 }}>
+            <Activity size={17} color="var(--amber)" /> Recent Project Activity
+          </h3>
+          <button className="btn btn-sm" onClick={() => onNavigate("audit")}>
+            Audit Logs
+          </button>
+        </div>
+        {auditEvents.length === 0 ? (
+          <div className="muted">No audit events recorded yet.</div>
+        ) : (
+          auditEvents.slice(0, 5).map((ev) => (
+            <div key={ev.id} className="row" style={{ justifyContent: "space-between" }}>
+              <div>
+                <span className="badge">{ev.entity_type}</span> <strong>{ev.action}</strong>
+              </div>
+              <span className="muted" style={{ fontSize: "0.78rem" }}>
+                {new Date(ev.created_at).toLocaleString()}
+              </span>
+            </div>
+          ))
+        )}
       </div>
     </div>
   );

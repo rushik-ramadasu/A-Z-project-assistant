@@ -257,6 +257,33 @@ export interface GuidanceQueryResponse {
   } | null;
 }
 
+export interface PlanningSummary {
+  project_id: string;
+  has_cycle: boolean;
+  topological_order_codes: string[];
+  weighted_progress_pct: number;
+  remaining_hours: number;
+  schedule_risk_ratio: number | null;
+  req_test_coverage_pct: number;
+  recommended_tasks: Array<{
+    id: string;
+    code: string;
+    title: string;
+    status: string;
+    estimated_hours: number;
+    score: number;
+    unlocks_count: number;
+  }>;
+  skill_gaps: Array<{
+    id: string;
+    name: string;
+    current_level: number;
+    target_level: number;
+    gap: number;
+    priority_score: number;
+  }>;
+}
+
 export const GUIDANCE_MODULES = [
   { id: 1, name: "Idea & Requirement Analysis", desc: "Idea validation + requirements analysis" },
   { id: 2, name: "Literature Review & Research", desc: "Literature survey + existing work + research gaps" },

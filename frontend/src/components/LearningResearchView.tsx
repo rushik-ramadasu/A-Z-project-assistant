@@ -112,6 +112,27 @@ export function LearningResearchView({
     }
   }
 
+  async function updateTestCaseStatus(
+    testCaseId: string,
+    status: "draft" | "passing" | "failing"
+  ) {
+    setError(null);
+    try {
+      const p = await api.createProposal(projectId, {
+        proposer_type: "user",
+        target_entity_type: "test_case",
+        target_entity_id: testCaseId,
+        operation: "status_change",
+        payload_json: { execution_status: status },
+        rationale: `Update test execution status to ${status}`,
+      });
+      await api.approveProposal(projectId, p.id, "Test status updated");
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update test case");
+    }
+  }
+
   return (
     <div className="stack">
       {error && <div className="error-banner">{error}</div>}
@@ -263,7 +284,21 @@ export function LearningResearchView({
               <div>
                 <span className="badge">{tc.code}</span> {tc.title}
               </div>
-              <span className={`badge ${tc.execution_status}`}>{tc.execution_status}</span>
+              <select
+                className="select"
+                style={{ width: 110, padding: "4px 8px", fontSize: "0.78rem" }}
+                value={tc.execution_status}
+                onChange={(e) =>
+                  updateTestCaseStatus(
+                    tc.id,
+                    e.target.value as "draft" | "passing" | "failing"
+                  )
+                }
+              >
+                <option value="draft">draft</option>
+                <option value="passing">passing</option>
+                <option value="failing">failing</option>
+              </select>
             </div>
           ))}
         </div>

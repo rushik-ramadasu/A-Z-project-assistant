@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Calendar, FolderKanban, Plus, Search, X } from "lucide-react";
+import { Calendar, FolderKanban, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { api } from "../api/client";
 import type { Project, ProjectContextSnapshot } from "../types/models";
 
@@ -9,6 +9,7 @@ interface ProjectsViewProps {
   activeContext: ProjectContextSnapshot | null;
   onSelectProject: (projectId: string) => void;
   onProjectCreated: (project: Project) => void;
+  onProjectsChanged: () => Promise<void>;
   onNotify: (type: "success" | "error", msg: string) => void;
 }
 
@@ -18,12 +19,18 @@ export function ProjectsView({
   activeContext,
   onSelectProject,
   onProjectCreated,
+  onProjectsChanged,
   onNotify,
 }: ProjectsViewProps) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [sortBy, setSortBy] = useState<"updated" | "title">("updated");
   const [showCreate, setShowCreate] = useState(false);
+  const [editing, setEditing] = useState<Project | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDomain, setEditDomain] = useState("");
+  const [editStatus, setEditStatus] = useState("active");
+  const [editDesc, setEditDesc] = useState("");
 
   const [title, setTitle] = useState("");
   const [domain, setDomain] = useState("software");
@@ -68,6 +75,38 @@ export function ProjectsView({
       onNotify("error", err instanceof Error ? err.message : "Failed to create project");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleSaveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editing) return;
+    setSubmitting(true);
+    try {
+      await api.updateProject(editing.id, {
+        title: editTitle,
+        domain: editDomain,
+        status: editStatus,
+        description: editDesc,
+      });
+      await onProjectsChanged();
+      onNotify("success", `Project "${editTitle}" updated.`);
+      setEditing(null);
+    } catch (err) {
+      onNotify("error", err instanceof Error ? err.message : "Failed to update project");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleDelete(p: Project) {
+    if (!window.confirm(`Delete project "${p.title}" and all its data?`)) return;
+    try {
+      await api.deleteProject(p.id);
+      await onProjectsChanged();
+      onNotify("success", `Project "${p.title}" deleted.`);
+    } catch (err) {
+      onNotify("error", err instanceof Error ? err.message : "Failed to delete project");
     }
   }
 
@@ -177,12 +216,34 @@ export function ProjectsView({
                     <Calendar size={12} style={{ verticalAlign: "middle", marginRight: 4 }} />
                     Updated {new Date(p.updated_at).toLocaleDateString()}
                   </span>
-                  <button
-                    className={`btn btn-sm ${isActive ? "btn-primary" : ""}`}
-                    onClick={() => onSelectProject(p.id)}
-                  >
-                    {isActive ? "Active Workspace" : "Open Project"}
-                  </button>
+                  <div className="row" style={{ gap: 6 }}>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      title="Edit project"
+                      onClick={() => {
+                        setEditing(p);
+                        setEditTitle(p.title);
+                        setEditDomain(p.domain);
+                        setEditStatus(p.status);
+                        setEditDesc(p.description);
+                      }}
+                    >
+                      <Pencil size={13} />
+                    </button>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      title="Delete project"
+                      onClick={() => handleDelete(p)}
+                    >
+                      <Trash2 size={13} color="var(--red)" />
+                    </button>
+                    <button
+                      className={`btn btn-sm ${isActive ? "btn-primary" : ""}`}
+                      onClick={() => onSelectProject(p.id)}
+                    >
+                      {isActive ? "Active" : "Open"}
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -254,6 +315,76 @@ export function ProjectsView({
                 </button>
                 <button type="submit" className="btn btn-primary" disabled={submitting}>
                   {submitting ? "Creating..." : "Create Project"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {editing && (
+        <div className="modal-backdrop" onClick={() => setEditing(null)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <form onSubmit={handleSaveEdit} className="card stack">
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <h3 className="card-title" style={{ margin: 0 }}>
+                  Edit Project
+                </h3>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setEditing(null)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div>
+                <label className="muted">Title</label>
+                <input
+                  className="input"
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="row">
+                <div style={{ flex: 1 }}>
+                  <label className="muted">Domain</label>
+                  <input
+                    className="input"
+                    value={editDomain}
+                    onChange={(e) => setEditDomain(e.target.value)}
+                    required
+                  />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label className="muted">Status</label>
+                  <select
+                    className="select"
+                    value={editStatus}
+                    onChange={(e) => setEditStatus(e.target.value)}
+                  >
+                    <option value="active">active</option>
+                    <option value="paused">paused</option>
+                    <option value="completed">completed</option>
+                    <option value="archived">archived</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="muted">Description</label>
+                <textarea
+                  className="textarea"
+                  rows={3}
+                  value={editDesc}
+                  onChange={(e) => setEditDesc(e.target.value)}
+                />
+              </div>
+              <div className="row" style={{ justifyContent: "flex-end" }}>
+                <button type="button" className="btn" onClick={() => setEditing(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={submitting}>
+                  Save Changes
                 </button>
               </div>
             </form>

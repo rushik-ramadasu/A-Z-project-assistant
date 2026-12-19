@@ -3,6 +3,7 @@ import type {
   GitHubImportContextResponse,
   GitHubSDLCStatus,
   GuidanceQueryResponse,
+  PlanningSummary,
   Project,
   ProjectContextSnapshot,
   Proposal,
@@ -105,6 +106,29 @@ export const api = {
       method: "POST",
       body: JSON.stringify(data),
     });
+  },
+  updateProject(
+    projectId: string,
+    data: {
+      title?: string;
+      description?: string;
+      domain?: string;
+      target_deadline?: string | null;
+      status?: string;
+    }
+  ): Promise<Project> {
+    return request<Project>(`/api/v1/projects/${projectId}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    });
+  },
+  deleteProject(projectId: string): Promise<void> {
+    return request<void>(`/api/v1/projects/${projectId}`, {
+      method: "DELETE",
+    });
+  },
+  getPlanningSummary(projectId: string): Promise<PlanningSummary> {
+    return request<PlanningSummary>(`/api/v1/projects/${projectId}/planning/summary`);
   },
   getContext(projectId: string): Promise<ProjectContextSnapshot> {
     return request<ProjectContextSnapshot>(`/api/v1/projects/${projectId}/context`);
