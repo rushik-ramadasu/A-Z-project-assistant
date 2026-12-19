@@ -197,7 +197,7 @@ export default function App() {
         <div className="sidebar-header">
           <div className="brand" style={{ overflow: "hidden" }}>
             <div className="brand-icon">
-              <ShieldCheck size={18} color="#fff" />
+              <ShieldCheck size={17} />
             </div>
             {!collapsed && (
               <div style={{ whiteSpace: "nowrap" }}>
@@ -248,7 +248,7 @@ export default function App() {
           })}
         </nav>
 
-        <div className="stack" style={{ gap: 6, marginTop: "auto" }}>
+        <div className="stack sidebar-footer" style={{ gap: 2, marginTop: "auto" }}>
           <button
             className="nav-btn"
             onClick={(e) => toggleTheme(e)}

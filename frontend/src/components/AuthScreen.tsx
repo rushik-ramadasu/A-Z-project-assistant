@@ -85,11 +85,11 @@ export function AuthScreen({
   }
 
   return (
-    <div className="card stack" style={{ boxShadow: "var(--shadow-lg)" }}>
+    <div className="card stack" style={{ boxShadow: "var(--shadow-panel)", borderColor: "var(--border-strong)" }}>
       <div className="row" style={{ justifyContent: "space-between" }}>
         <div className="brand">
           <div className="brand-icon">
-            <ShieldCheck size={18} color="#fff" />
+            <ShieldCheck size={17} />
           </div>
           <div>
             <div>A-Z Project Assistant</div>
@@ -144,7 +144,7 @@ export function AuthScreen({
         <div
           className="kanban-item"
           style={{
-            borderColor: "rgba(16, 185, 129, 0.35)",
+            borderColor: "var(--green-border)",
             background: "var(--green-soft)",
             color: "var(--green)",
             fontSize: "0.84rem",

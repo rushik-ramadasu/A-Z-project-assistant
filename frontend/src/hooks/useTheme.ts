@@ -15,13 +15,13 @@ type DocumentWithVT = Document & {
 export function useTheme() {
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const attr = document.documentElement.getAttribute("data-theme");
-    return attr === "light" ? "light" : "dark";
+    return attr === "dark" ? "dark" : "light";
   });
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     try {
-      localStorage.setItem("az_theme", theme);
+      localStorage.setItem("az_theme_v2", theme);
     } catch {
       // ignore storage errors
     }
