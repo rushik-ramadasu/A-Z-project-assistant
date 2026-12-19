@@ -1,11 +1,14 @@
 from datetime import datetime, timedelta, timezone
 import re
 from urllib.parse import urlparse
+import xml.etree.ElementTree as ET
 
 from fastapi import HTTPException, status
 import httpx
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
+
+from app.core.config import settings
 
 from app.models.context import Artifact, Requirement, Skill, Task, TestCase
 from app.models.enums import (
@@ -183,12 +186,51 @@ def _gh_get(url: str, headers: dict[str, str], params: dict | None = None) -> di
     return resp.json()
 
 
+def _fetch_commits_from_atom(owner: str, repo_name: str) -> list[dict]:
+    """Fallback to GitHub's public Atom commit feed when REST API is rate-limited."""
+    url = f"https://github.com/{owner}/{repo_name}/commits.atom"
+    try:
+        resp = httpx.get(url, headers={"User-Agent": "A-Z-Project-Assistant"}, timeout=15.0)
+        if resp.status_code != 200:
+            return []
+        root = ET.fromstring(resp.text)
+        ns = {"atom": "http://www.w3.org/2005/Atom"}
+        items: list[dict] = []
+        for entry in root.findall("atom:entry", ns)[:25]:
+            entry_id = entry.findtext("atom:id", default="", namespaces=ns)
+            sha = entry_id.rsplit("/", 1)[-1] if "/" in entry_id else entry_id
+            title = (entry.findtext("atom:title", default="", namespaces=ns) or "").strip()
+            updated = entry.findtext("atom:updated", default="", namespaces=ns) or None
+            author_name = (
+                entry.findtext("atom:author/atom:name", default="", namespaces=ns) or ""
+            ).strip()
+            if sha:
+                items.append(
+                    {
+                        "sha": sha,
+                        "author": {"login": author_name},
+                        "commit": {
+                            "message": title,
+                            "author": {"name": author_name, "date": updated},
+                        },
+                    }
+                )
+        return items
+    except Exception:
+        return []
+
+
 def sync_repository(
     db: Session,
     project: Project,
     github_token: str | None = None,
 ) -> GitHubRepository:
-    """Fetch branches, commits, PRs, issues, and CI runs from GitHub REST API and run drift checks."""
+    """Fetch branches, commits, PRs, issues, and CI runs from GitHub REST API and run drift checks.
+
+    Uses the provided PAT or settings.github_token when available. If the unauthenticated
+    REST API rate limit (60 req/hr) is hit, falls back cleanly to GitHub's public Atom
+    commit feed so the repository stays linked and usable.
+    """
     repo = _get_repo_for_project(db, project.id)
     if repo is None:
         raise HTTPException(
@@ -196,38 +238,89 @@ def sync_repository(
             detail="Link a GitHub repository first before syncing.",
         )
 
+    effective_token = (github_token or settings.github_token or "").strip() or None
     headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "A-Z-Project-Assistant",
     }
-    if github_token:
-        headers["Authorization"] = f"Bearer {github_token}"
+    if effective_token:
+        headers["Authorization"] = f"Bearer {effective_token}"
 
     base_url = f"https://api.github.com/repos/{repo.owner}/{repo.repo_name}"
+    rate_limited = False
 
-    repo_meta = _gh_get(base_url, headers)
-    assert isinstance(repo_meta, dict)
-    repo.default_branch = repo_meta.get("default_branch", "main")
-    repo.html_url = repo_meta.get("html_url", repo.html_url)
-
-    branches_raw = _gh_get(f"{base_url}/branches", headers, {"per_page": 20})
     try:
-        commits_raw = _gh_get(f"{base_url}/commits", headers, {"per_page": 25})
-    except httpx.HTTPStatusError as exc:
-        if exc.response.status_code == 409:  # empty repository
-            commits_raw = []
+        repo_meta = _gh_get(base_url, headers)
+        assert isinstance(repo_meta, dict)
+        repo.default_branch = repo_meta.get("default_branch", "main")
+        repo.html_url = repo_meta.get("html_url", repo.html_url)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+            rate_limited = True
         else:
             raise
-    prs_raw = _gh_get(f"{base_url}/pulls", headers, {"state": "all", "per_page": 20})
-    issues_raw = _gh_get(f"{base_url}/issues", headers, {"state": "all", "per_page": 20})
 
+    branches_raw: list = []
+    commits_raw: list = []
+    prs_raw: list = []
+    issues_raw: list = []
     ci_runs_raw: list[dict] = []
-    try:
-        ci_payload = _gh_get(f"{base_url}/actions/runs", headers, {"per_page": 15})
-        if isinstance(ci_payload, dict):
-            ci_runs_raw = ci_payload.get("workflow_runs", []) or []
-    except HTTPException:
-        ci_runs_raw = []
+
+    if not rate_limited:
+        try:
+            b_data = _gh_get(f"{base_url}/branches", headers, {"per_page": 20})
+            if isinstance(b_data, list):
+                branches_raw = b_data
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+                rate_limited = True
+            else:
+                raise
+
+    if not rate_limited:
+        try:
+            c_data = _gh_get(f"{base_url}/commits", headers, {"per_page": 25})
+            if isinstance(c_data, list):
+                commits_raw = c_data
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 409:  # empty repository
+                commits_raw = []
+            else:
+                raise
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+                rate_limited = True
+            else:
+                raise
+
+    if rate_limited and not commits_raw:
+        commits_raw = _fetch_commits_from_atom(repo.owner, repo.repo_name)
+
+    if not rate_limited:
+        try:
+            p_data = _gh_get(f"{base_url}/pulls", headers, {"state": "all", "per_page": 20})
+            if isinstance(p_data, list):
+                prs_raw = p_data
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+                rate_limited = True
+
+    if not rate_limited:
+        try:
+            i_data = _gh_get(f"{base_url}/issues", headers, {"state": "all", "per_page": 20})
+            if isinstance(i_data, list):
+                issues_raw = i_data
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+                rate_limited = True
+
+    if not rate_limited:
+        try:
+            ci_payload = _gh_get(f"{base_url}/actions/runs", headers, {"per_page": 15})
+            if isinstance(ci_payload, dict):
+                ci_runs_raw = ci_payload.get("workflow_runs", []) or []
+        except HTTPException:
+            ci_runs_raw = []
 
     # Replace snapshot cleanly inside transaction
     db.execute(delete(GitHubBranch).where(GitHubBranch.repository_id == repo.id))
@@ -339,7 +432,7 @@ def sync_repository(
         )
 
     repo.last_synced_at = datetime.now(timezone.utc)
-    repo.sync_status = "synced"
+    repo.sync_status = "rate_limited" if rate_limited else "synced"
     db.flush()
 
     _recompute_drift_alerts(db, project, repo)
@@ -525,12 +618,13 @@ def import_repo_context_proposals(
             detail="Link a GitHub repository first before importing context.",
         )
 
+    effective_token = (github_token or settings.github_token or "").strip() or None
     headers = {
         "Accept": "application/vnd.github+json",
         "User-Agent": "A-Z-Project-Assistant",
     }
-    if github_token:
-        headers["Authorization"] = f"Bearer {github_token}"
+    if effective_token:
+        headers["Authorization"] = f"Bearer {effective_token}"
     base_url = f"https://api.github.com/repos/{repo.owner}/{repo.repo_name}"
 
     existing_tasks = db.scalars(

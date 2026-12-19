@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     smtp_use_tls: bool = True
     otp_expire_minutes: int = 10
 
+    # Optional GitHub Personal Access Token for higher API rate limits (5,000 req/hr)
+    github_token: str = ""
+
     # Optional LLM provider keys for AI Guidance Agent
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.0-flash"

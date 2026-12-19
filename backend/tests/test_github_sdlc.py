@@ -129,3 +129,54 @@ def test_link_sync_and_unlink_github_repo(client: TestClient, monkeypatch) -> No
     assert unlinked.status_code == 204
     after = client.get(f"/api/v1/projects/{project_id}/github", headers=headers).json()
     assert after["repository"] is None
+
+
+def test_github_rate_limit_falls_back_to_atom_commits(client: TestClient, monkeypatch) -> None:
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "rl@example.com",
+            "password": "strongpassword123",
+            "full_name": "Rate Limit User",
+        },
+    )
+    assert reg.status_code == 201
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    project_id = client.post(
+        "/api/v1/projects",
+        headers=headers,
+        json={"title": "Atom Fallback Project", "domain": "software"},
+    ).json()["id"]
+
+    atom_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <id>tag:github.com,2008:Grit::Commit/deadbeef12345678</id>
+        <updated>2026-12-19T12:00:00Z</updated>
+        <title>feat(TSK-002): add intent model [REQ-003]</title>
+        <author><name>rushik-ramadasu</name></author>
+      </entry>
+    </feed>"""
+
+    class _TextResponse:
+        status_code = 200
+        text = atom_xml
+
+    def fake_get(url: str, headers=None, params=None, timeout=15.0):
+        if url.endswith("/commits.atom"):
+            return _TextResponse()
+        return _FakeResponse(403, {"message": "API rate limit exceeded"})
+
+    monkeypatch.setattr("app.services.github_sdlc_service.httpx.get", fake_get)
+
+    linked = client.post(
+        f"/api/v1/projects/{project_id}/github/link",
+        headers=headers,
+        json={"repo_url": "https://github.com/rushik-ramadasu/customer_subscription_intent"},
+    )
+    assert linked.status_code == 201, linked.text
+    body = linked.json()
+    assert body["repository"]["sync_status"] == "rate_limited"
+    assert len(body["commits"]) == 1
+    assert body["commits"][0]["linked_task_codes"] == ["TSK-002"]
+    assert body["commits"][0]["linked_req_codes"] == ["REQ-003"]

@@ -179,27 +179,47 @@ export function SDLCTrackerView({
         </form>
 
         {repo && (
-          <div className="kanban-item row" style={{ justifyContent: "space-between" }}>
-            <div className="row">
-              <span className="badge approved">{repo.sync_status}</span>
-              <strong>
-                {repo.owner}/{repo.repo_name}
-              </strong>
-              <span className="badge">default: {repo.default_branch}</span>
-              {repo.last_synced_at && (
-                <span className="muted" style={{ fontSize: "0.78rem" }}>
-                  Last synced {new Date(repo.last_synced_at).toLocaleString()}
+          <div className="stack" style={{ gap: 8 }}>
+            <div className="kanban-item row" style={{ justifyContent: "space-between" }}>
+              <div className="row">
+                <span className={`badge ${repo.sync_status === "synced" ? "approved" : "pending"}`}>
+                  {repo.sync_status}
                 </span>
-              )}
+                <strong>
+                  {repo.owner}/{repo.repo_name}
+                </strong>
+                <span className="badge">default: {repo.default_branch}</span>
+                {repo.last_synced_at && (
+                  <span className="muted" style={{ fontSize: "0.78rem" }}>
+                    Last synced {new Date(repo.last_synced_at).toLocaleString()}
+                  </span>
+                )}
+              </div>
+              <a
+                href={repo.html_url}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-sm"
+              >
+                Open on GitHub <ExternalLink size={13} />
+              </a>
             </div>
-            <a
-              href={repo.html_url}
-              target="_blank"
-              rel="noreferrer"
-              className="btn btn-sm"
-            >
-              Open on GitHub <ExternalLink size={13} />
-            </a>
+            {repo.sync_status === "rate_limited" && (
+              <div
+                className="kanban-item muted"
+                style={{
+                  borderColor: "rgba(245, 158, 11, 0.35)",
+                  background: "var(--amber-soft)",
+                  color: "var(--amber)",
+                  fontSize: "0.82rem",
+                }}
+              >
+                GitHub&apos;s unauthenticated REST limit (60 req/hr) was reached, so recent commits
+                were synced via the public Atom feed. Paste a GitHub PAT above (or set{" "}
+                <code>GITHUB_TOKEN</code> on the server) to sync PRs, issues, branches, and CI runs
+                at 5,000 req/hr.
+              </div>
+            )}
           </div>
         )}
       </div>
