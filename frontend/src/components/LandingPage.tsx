@@ -24,7 +24,7 @@ import type { User } from "../types/models";
 interface LandingPageProps {
   onAuthenticated: (user: User) => void;
   theme: ThemeMode;
-  onToggleTheme: () => void;
+  onToggleTheme: (event?: React.MouseEvent<HTMLElement>) => void;
 }
 
 const CAPABILITIES = [
@@ -122,7 +122,7 @@ export function LandingPage({ onAuthenticated, theme, onToggleTheme }: LandingPa
           <div className="row">
             <button
               className="btn btn-ghost btn-sm"
-              onClick={onToggleTheme}
+              onClick={(e) => onToggleTheme(e)}
               aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
               title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
             >

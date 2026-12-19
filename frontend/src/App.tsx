@@ -242,7 +242,7 @@ export default function App() {
         <div className="stack" style={{ gap: 6, marginTop: "auto" }}>
           <button
             className="nav-btn"
-            onClick={toggleTheme}
+            onClick={(e) => toggleTheme(e)}
             title={collapsed ? `Switch to ${theme === "dark" ? "light" : "dark"} mode` : undefined}
           >
             <span className="nav-btn-left">
