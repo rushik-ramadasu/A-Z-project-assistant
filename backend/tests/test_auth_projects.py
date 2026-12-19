@@ -24,6 +24,13 @@ def test_auth_register_login_me(client: TestClient) -> None:
     assert login.status_code == 200
     assert "access_token" in login.json()
 
+    # Case-insensitive login should succeed
+    login_upper = client.post(
+        "/api/v1/auth/login",
+        json={"email": "ALICE@EXAMPLE.COM", "password": "strongpassword123"},
+    )
+    assert login_upper.status_code == 200
+
 
 def test_project_crud_and_ownership_isolation(client: TestClient) -> None:
     alice_headers = _register_and_headers(client, "alice@example.com", "Alice")

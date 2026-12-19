@@ -94,6 +94,10 @@ export default function App() {
       if (list.length > 0 && !list.some((p) => p.id === activeProjectId)) {
         setActiveProjectId(list[0].id);
       } else if (list.length === 0) {
+        setActiveProjectId("");
+        setContext(null);
+        setProposals([]);
+        setAuditEvents([]);
         setTab("projects");
       }
     } catch (err) {
@@ -131,6 +135,10 @@ export default function App() {
     setUser(null);
     setProjects([]);
     setActiveProjectId("");
+    setContext(null);
+    setProposals([]);
+    setAuditEvents([]);
+    setError(null);
   }
 
   if (booting) {
@@ -223,6 +231,7 @@ export default function App() {
                 className={`nav-btn ${tab === item.key ? "active" : ""}`}
                 onClick={() => {
                   setTab(item.key);
+                  setError(null);
                   setMobileOpen(false);
                 }}
                 title={collapsed ? item.label : undefined}
@@ -364,6 +373,7 @@ export default function App() {
                 projectId={activeProject.id}
                 context={context}
                 onRefresh={refreshProjectData}
+                onNotify={notify}
               />
             )}
             {tab === "sdlc" && (

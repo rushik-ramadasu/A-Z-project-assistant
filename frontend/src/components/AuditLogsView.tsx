@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { History, Lock, Search } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { History, Lock, Search, X } from "lucide-react";
 import type { AuditEvent, Project } from "../types/models";
 
 interface AuditLogsViewProps {
@@ -11,6 +11,15 @@ export function AuditLogsView({ project, auditEvents }: AuditLogsViewProps) {
   const [query, setQuery] = useState("");
   const [entityFilter, setEntityFilter] = useState("all");
   const [selected, setSelected] = useState<AuditEvent | null>(null);
+
+  useEffect(() => {
+    if (!selected) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelected(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selected]);
 
   const entityTypes = useMemo(
     () => Array.from(new Set(auditEvents.map((e) => e.entity_type))),
@@ -118,8 +127,12 @@ export function AuditLogsView({ project, auditEvents }: AuditLogsViewProps) {
           <div className="drawer-panel stack" onClick={(e) => e.stopPropagation()}>
             <div className="row" style={{ justifyContent: "space-between" }}>
               <h3 style={{ margin: 0 }}>Audit Event Details</h3>
-              <button className="btn btn-sm" onClick={() => setSelected(null)}>
-                Close
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={() => setSelected(null)}
+                aria-label="Close drawer"
+              >
+                <X size={16} />
               </button>
             </div>
             <div className="kanban-item stack" style={{ gap: 6 }}>
@@ -145,7 +158,9 @@ export function AuditLogsView({ project, auditEvents }: AuditLogsViewProps) {
                   fontSize: "0.78rem",
                 }}
               >
-                {JSON.stringify(selected.before_state, null, 2)}
+                {selected.before_state
+                  ? JSON.stringify(selected.before_state, null, 2)
+                  : "None (initial creation)"}
               </pre>
             </div>
             <div className="stack">

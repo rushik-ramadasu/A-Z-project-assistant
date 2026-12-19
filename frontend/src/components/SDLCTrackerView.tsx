@@ -51,6 +51,7 @@ export function SDLCTrackerView({
   }, [project.id]);
 
   useEffect(() => {
+    setSdlc(null);
     loadSDLC();
   }, [loadSDLC]);
 
@@ -177,6 +178,18 @@ export function SDLCTrackerView({
             <Link2 size={15} /> {syncing ? "Linking & Syncing..." : repo ? "Switch Repo" : "Add & Sync Repo"}
           </button>
         </form>
+        <div className="muted" style={{ fontSize: "0.75rem" }}>
+          Public repos sync automatically. For private repos or higher rate limits (5,000 req/hr),{" "}
+          <a
+            href="https://github.com/settings/tokens"
+            target="_blank"
+            rel="noreferrer"
+            style={{ color: "var(--accent-hover)" }}
+          >
+            create a read-only GitHub PAT
+          </a>{" "}
+          or set <code>GITHUB_TOKEN</code> on the server.
+        </div>
 
         {repo && (
           <div className="stack" style={{ gap: 8 }}>

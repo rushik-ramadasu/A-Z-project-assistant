@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Check, Eye, X } from "lucide-react";
 import { api } from "../api/client";
 import type { AuditEvent, Proposal } from "../types/models";
@@ -21,6 +21,15 @@ export function ProposalsAuditView({
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
   const [selected, setSelected] = useState<Proposal | null>(null);
   const [reviewNote, setReviewNote] = useState("");
+
+  useEffect(() => {
+    if (!selected) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelected(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selected]);
 
   const filtered = useMemo(
     () =>
@@ -109,7 +118,13 @@ export function ProposalsAuditView({
                   <span className={`badge ${p.status}`}>{p.status}</span>
                   <span className="badge">{p.target_entity_type}</span>
                   <span className="badge">{p.operation}</span>
-                  <strong>{String(p.payload_json.code ?? p.payload_json.title ?? p.id.slice(0, 8))}</strong>
+                  <strong>
+                    {p.payload_json.code ? `${String(p.payload_json.code)}` : p.operation}
+                    {p.payload_json.title ? ` — ${String(p.payload_json.title)}` : ""}
+                    {!p.payload_json.code && !p.payload_json.title && p.payload_json.name
+                      ? ` — ${String(p.payload_json.name)}`
+                      : ""}
+                  </strong>
                 </div>
                 <div className="muted">
                   {p.rationale || "No rationale provided."} • Proposed by{" "}

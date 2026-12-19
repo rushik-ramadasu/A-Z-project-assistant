@@ -657,6 +657,8 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 14px;
+  word-break: break-word;
+  overflow-wrap: anywhere;
   transition: border-color 0.16s ease, background-color 0.16s ease;
 }
 

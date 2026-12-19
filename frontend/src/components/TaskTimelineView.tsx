@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
-import { Plus, Search, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { GitMerge, Plus, Search, Trash2, X } from "lucide-react";
 import { api } from "../api/client";
 import type { ProjectContextSnapshot, Task } from "../types/models";
+import { nextCode } from "../utils/codes";
 
 interface TaskTimelineViewProps {
   projectId: string;
@@ -23,26 +24,55 @@ export function TaskTimelineView({
   onRefresh,
   onNotify,
 }: TaskTimelineViewProps) {
+  const tasks = context?.tasks ?? [];
+  const dependencies = context?.dependencies ?? [];
+  const existingCodes = useMemo(() => tasks.map((t) => t.code), [tasks]);
+
   const [code, setCode] = useState("TSK-001");
   const [title, setTitle] = useState("");
   const [hours, setHours] = useState(4);
   const [dueDate, setDueDate] = useState("");
   const [query, setQuery] = useState("");
   const [dragOverCol, setDragOverCol] = useState<Task["status"] | null>(null);
+
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [editTitle, setEditTitle] = useState("");
+  const [editDesc, setEditDesc] = useState("");
   const [editHours, setEditHours] = useState(2);
+  const [editDueDate, setEditDueDate] = useState("");
 
-  const tasks = context?.tasks ?? [];
+  const [predId, setPredId] = useState("");
+  const [succId, setSuccId] = useState("");
+
+  useEffect(() => {
+    setCode(nextCode("TSK", existingCodes));
+  }, [projectId, existingCodes]);
+
+  useEffect(() => {
+    if (!selectedTask) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelectedTask(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedTask]);
 
   const filteredTasks = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return tasks;
     return tasks.filter(
       (t) =>
-        t.title.toLowerCase().includes(query.toLowerCase()) ||
-        t.code.toLowerCase().includes(query.toLowerCase()) ||
-        t.phase.toLowerCase().includes(query.toLowerCase())
+        t.title.toLowerCase().includes(q) ||
+        t.code.toLowerCase().includes(q) ||
+        t.phase.toLowerCase().includes(q)
     );
   }, [tasks, query]);
+
+  const taskById = useMemo(() => {
+    const map = new Map<string, Task>();
+    for (const t of tasks) map.set(t.id, t);
+    return map;
+  }, [tasks]);
 
   async function handleProposeTask(e: React.FormEvent) {
     e.preventDefault();
@@ -52,8 +82,8 @@ export function TaskTimelineView({
         target_entity_type: "task",
         operation: "create",
         payload_json: {
-          code,
-          title,
+          code: code.trim().toUpperCase(),
+          title: title.trim(),
           estimated_hours: hours,
           due_date: dueDate || null,
         },
@@ -62,8 +92,7 @@ export function TaskTimelineView({
       await api.approveProposal(projectId, prop.id, "Task creation approved");
       setTitle("");
       setDueDate("");
-      setCode(`TSK-${String(tasks.length + 2).padStart(3, "0")}`);
-      onNotify("success", "Task created and logged to Audit Trail.");
+      onNotify("success", `Task ${code.trim().toUpperCase()} created and logged.`);
       await onRefresh();
     } catch (err) {
       onNotify("error", err instanceof Error ? err.message : "Failed to add task");
@@ -98,7 +127,12 @@ export function TaskTimelineView({
         target_entity_type: "task",
         target_entity_id: selectedTask.id,
         operation: "update",
-        payload_json: { title: editTitle, estimated_hours: editHours },
+        payload_json: {
+          title: editTitle.trim(),
+          description: editDesc.trim(),
+          estimated_hours: editHours,
+          due_date: editDueDate || null,
+        },
         rationale: `Updated ${selectedTask.code} details`,
       });
       await api.approveProposal(projectId, prop.id, "Task edit approved");
@@ -110,21 +144,68 @@ export function TaskTimelineView({
     }
   }
 
+  async function handleArchiveTask(task: Task) {
+    if (!window.confirm(`Archive/supersede task ${task.code} (${task.title})?`)) return;
+    try {
+      const prop = await api.createProposal(projectId, {
+        proposer_type: "user",
+        target_entity_type: "task",
+        target_entity_id: task.id,
+        operation: "delete",
+        payload_json: {},
+        rationale: `Superseded ${task.code} from Task Board`,
+      });
+      await api.approveProposal(projectId, prop.id, "Task archived");
+      setSelectedTask(null);
+      onNotify("success", `${task.code} archived (audit event logged).`);
+      await onRefresh();
+    } catch (err) {
+      onNotify("error", err instanceof Error ? err.message : "Failed to archive task");
+    }
+  }
+
+  async function handleAddDependency(e: React.FormEvent) {
+    e.preventDefault();
+    const pId = predId || tasks[0]?.id;
+    const sId = succId || tasks[1]?.id;
+    if (!pId || !sId) {
+      onNotify("error", "Create at least two tasks before adding a dependency.");
+      return;
+    }
+    try {
+      const prop = await api.createProposal(projectId, {
+        proposer_type: "user",
+        target_entity_type: "dependency",
+        operation: "create",
+        payload_json: {
+          predecessor_task_id: pId,
+          successor_task_id: sId,
+        },
+        rationale: "Task dependency added from Task Board",
+      });
+      await api.approveProposal(projectId, prop.id, "Dependency approved");
+      onNotify("success", "Dependency added (DAG cycle check passed).");
+      await onRefresh();
+    } catch (err) {
+      onNotify("error", err instanceof Error ? err.message : "Dependency rejected");
+    }
+  }
+
   return (
     <div className="stack">
       <div className="card stack">
         <div className="row" style={{ justifyContent: "space-between" }}>
           <h3 className="card-title" style={{ margin: 0 }}>
-            Kanban Task Board
+            Kanban Task Board ({tasks.length})
           </h3>
-          <div style={{ position: "relative", width: 260 }}>
+          <div style={{ position: "relative", width: 260, maxWidth: "100%" }}>
             <Search
               size={14}
-              style={{ position: "absolute", left: 10, top: 10, color: "var(--muted)" }}
+              style={{ position: "absolute", left: 10, top: 11, color: "var(--muted)" }}
             />
             <input
               className="input"
-              style={{ paddingLeft: 30 }}
+              style={{ paddingLeft: 32 }}
               placeholder="Search tasks by code or title..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -139,6 +220,7 @@ export function TaskTimelineView({
             value={code}
             onChange={(e) => setCode(e.target.value)}
             required
+            aria-label="Task code"
           />
           <input
             className="input"
@@ -157,6 +239,7 @@ export function TaskTimelineView({
             value={hours}
             onChange={(e) => setHours(Number(e.target.value))}
             title="Estimated hours"
+            aria-label="Estimated hours"
           />
           <input
             className="input"
@@ -165,6 +248,7 @@ export function TaskTimelineView({
             value={dueDate}
             onChange={(e) => setDueDate(e.target.value)}
             title="Due date"
+            aria-label="Due date"
           />
           <button className="btn btn-primary" type="submit">
             <Plus size={15} /> Add Task
@@ -216,16 +300,27 @@ export function TaskTimelineView({
                         {t.estimated_hours}h
                       </span>
                     </div>
-                    <div
-                      style={{ fontWeight: 600, fontSize: "0.88rem", cursor: "pointer" }}
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{
+                        padding: 0,
+                        justifyContent: "flex-start",
+                        textAlign: "left",
+                        fontWeight: 600,
+                        fontSize: "0.88rem",
+                        border: "none",
+                      }}
                       onClick={() => {
                         setSelectedTask(t);
                         setEditTitle(t.title);
+                        setEditDesc(t.description);
                         setEditHours(t.estimated_hours);
+                        setEditDueDate(t.due_date ?? "");
                       }}
                     >
                       {t.title}
-                    </div>
+                    </button>
                     {t.due_date && (
                       <div className="muted" style={{ fontSize: "0.74rem" }}>
                         Due: {t.due_date}
@@ -235,6 +330,7 @@ export function TaskTimelineView({
                       className="select"
                       style={{ padding: "5px 8px", fontSize: "0.78rem" }}
                       value={t.status}
+                      aria-label={`Change status for ${t.code}`}
                       onChange={(e) =>
                         handleStatusChange(t, e.target.value as Task["status"])
                       }
@@ -253,6 +349,62 @@ export function TaskTimelineView({
         })}
       </div>
 
+      {/* Task Dependencies (DAG Cycle-Checked) */}
+      <div className="card stack">
+        <h3 className="card-title" style={{ margin: 0 }}>
+          <GitMerge size={17} color="var(--accent)" /> Task Dependencies ({dependencies.length})
+        </h3>
+        {tasks.length < 2 ? (
+          <div className="muted">Add at least two tasks above to link predecessor dependencies.</div>
+        ) : (
+          <form onSubmit={handleAddDependency} className="row">
+            <select
+              className="select"
+              style={{ flex: 1, minWidth: 180 }}
+              value={predId || tasks[0]?.id || ""}
+              onChange={(e) => setPredId(e.target.value)}
+              aria-label="Predecessor task"
+            >
+              {tasks.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.code}: {t.title}
+                </option>
+              ))}
+            </select>
+            <span className="muted">must finish before</span>
+            <select
+              className="select"
+              style={{ flex: 1, minWidth: 180 }}
+              value={succId || tasks[1]?.id || ""}
+              onChange={(e) => setSuccId(e.target.value)}
+              aria-label="Successor task"
+            >
+              {tasks.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.code}: {t.title}
+                </option>
+              ))}
+            </select>
+            <button className="btn btn-primary btn-sm" type="submit">
+              <Plus size={14} /> Link Dependency
+            </button>
+          </form>
+        )}
+        {dependencies.length > 0 && (
+          <div className="row">
+            {dependencies.map((d) => {
+              const pred = taskById.get(d.predecessor_task_id);
+              const succ = taskById.get(d.successor_task_id);
+              return (
+                <span key={d.id} className="badge violet">
+                  {pred?.code ?? "?"} → {succ?.code ?? "?"}
+                </span>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {selectedTask && (
         <div className="drawer-backdrop" onClick={() => setSelectedTask(null)}>
           <div className="drawer-panel stack" onClick={(e) => e.stopPropagation()}>
@@ -260,7 +412,11 @@ export function TaskTimelineView({
               <h3 style={{ margin: 0 }}>
                 {selectedTask.code} — Task Details
               </h3>
-              <button className="btn btn-ghost btn-sm" onClick={() => setSelectedTask(null)}>
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={() => setSelectedTask(null)}
+                aria-label="Close drawer"
+              >
                 <X size={16} />
               </button>
             </div>
@@ -275,24 +431,53 @@ export function TaskTimelineView({
                 />
               </div>
               <div>
-                <label className="muted">Estimated Hours</label>
-                <input
-                  className="input"
-                  type="number"
-                  min={0.5}
-                  step={0.5}
-                  value={editHours}
-                  onChange={(e) => setEditHours(Number(e.target.value))}
-                  required
+                <label className="muted">Description</label>
+                <textarea
+                  className="textarea"
+                  rows={3}
+                  value={editDesc}
+                  onChange={(e) => setEditDesc(e.target.value)}
                 />
+              </div>
+              <div className="row">
+                <div style={{ flex: 1 }}>
+                  <label className="muted">Estimated Hours</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min={0.5}
+                    step={0.5}
+                    value={editHours}
+                    onChange={(e) => setEditHours(Number(e.target.value))}
+                    required
+                  />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label className="muted">Due Date</label>
+                  <input
+                    className="input"
+                    type="date"
+                    value={editDueDate}
+                    onChange={(e) => setEditDueDate(e.target.value)}
+                  />
+                </div>
               </div>
               <div className="muted">
                 Phase: <strong>{selectedTask.phase}</strong> • Status:{" "}
                 <span className={`badge ${selectedTask.status}`}>{selectedTask.status}</span>
               </div>
-              <button type="submit" className="btn btn-primary">
-                Save Changes (Proposal + Audit)
-              </button>
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => handleArchiveTask(selectedTask)}
+                >
+                  <Trash2 size={14} /> Archive Task
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Save Changes
+                </button>
+              </div>
             </form>
           </div>
         </div>

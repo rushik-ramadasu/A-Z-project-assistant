@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import HTTPException, status
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.context import (
@@ -82,21 +83,21 @@ def _validate_proposal_payload(data: ProposalCreate) -> dict[str, Any]:
     if data.operation == ProposalOperation.CREATE:
         if data.target_entity_id is not None:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="target_entity_id must be omitted for create proposals",
             )
         try:
             validated = create_schema.model_validate(data.payload_json)
         except ValidationError as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=exc.errors(),
             ) from exc
         return validated.model_dump()
 
     if data.target_entity_id is None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="target_entity_id is required for update, status_change, or delete",
         )
 
@@ -106,7 +107,7 @@ def _validate_proposal_payload(data: ProposalCreate) -> dict[str, Any]:
             validated = schema.model_validate(data.payload_json)
         except ValidationError as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=exc.errors(),
             ) from exc
         return validated.model_dump(exclude_unset=True)
@@ -160,7 +161,7 @@ def _enforce_business_rules(
         if payload.get("validation_status") == ValidationStatus.VALIDATED:
             if proposal.operation == ProposalOperation.CREATE or not proposal.target_entity_id:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="A requirement cannot be marked validated without passing TestCase evidence.",
                 )
             passing_test = db.scalar(
@@ -173,7 +174,7 @@ def _enforce_business_rules(
             )
             if passing_test is None:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Cannot mark requirement validated: no accepted passing TestCase exists.",
                 )
 
@@ -188,12 +189,12 @@ def _enforce_business_rules(
                 or succ.project_id != project_id
             ):
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Both tasks in a dependency must belong to the same project.",
                 )
             if _would_create_cycle(db, project_id, pred.id, succ.id):
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Dependency rejected: adding this edge would create a cycle.",
                 )
 
@@ -202,7 +203,7 @@ def _enforce_business_rules(
             req = db.get(Requirement, payload["requirement_id"])
             if req is None or req.project_id != project_id:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="TestCase requirement_id must belong to the same project.",
                 )
 
@@ -273,44 +274,51 @@ def approve_proposal(
     before_state: dict[str, Any] | None = None
     after_state: dict[str, Any] | None = None
 
-    if proposal.operation == ProposalOperation.CREATE:
-        entity = model_cls(
-            project_id=project_id,
-            approval_state=ApprovalState.ACCEPTED,
-            **payload,
-        )
-        db.add(entity)
-        db.flush()
-        proposal.target_entity_id = entity.id
-        after_state = _serialize_entity(entity)
-        action = "created"
-
-    else:
-        entity = db.get(model_cls, proposal.target_entity_id)
-        if entity is None or entity.project_id != project_id:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Target entity not found in this project",
+    try:
+        if proposal.operation == ProposalOperation.CREATE:
+            entity = model_cls(
+                project_id=project_id,
+                approval_state=ApprovalState.ACCEPTED,
+                **payload,
             )
-        before_state = _serialize_entity(entity)
-
-        if proposal.operation == ProposalOperation.DELETE:
-            entity.approval_state = ApprovalState.SUPERSEDED
+            db.add(entity)
             db.flush()
+            proposal.target_entity_id = entity.id
             after_state = _serialize_entity(entity)
-            action = "superseded"
+            action = "created"
+
         else:
-            for key, value in payload.items():
-                setattr(entity, key, value)
-            if hasattr(entity, "version"):
-                entity.version = int(entity.version) + 1
-            db.flush()
-            after_state = _serialize_entity(entity)
-            action = (
-                "status_changed"
-                if proposal.operation == ProposalOperation.STATUS_CHANGE
-                else "updated"
-            )
+            entity = db.get(model_cls, proposal.target_entity_id)
+            if entity is None or entity.project_id != project_id:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Target entity not found in this project",
+                )
+            before_state = _serialize_entity(entity)
+
+            if proposal.operation == ProposalOperation.DELETE:
+                entity.approval_state = ApprovalState.SUPERSEDED
+                db.flush()
+                after_state = _serialize_entity(entity)
+                action = "superseded"
+            else:
+                for key, value in payload.items():
+                    setattr(entity, key, value)
+                if hasattr(entity, "version"):
+                    entity.version = int(entity.version) + 1
+                db.flush()
+                after_state = _serialize_entity(entity)
+                action = (
+                    "status_changed"
+                    if proposal.operation == ProposalOperation.STATUS_CHANGE
+                    else "updated"
+                )
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A record with the same code, name, or dependency edge already exists in this project.",
+        ) from exc
 
     proposal.status = ProposalStatus.APPROVED
     proposal.reviewed_by_user_id = reviewer.id

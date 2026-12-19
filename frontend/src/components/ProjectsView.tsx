@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Calendar, FolderKanban, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { api } from "../api/client";
 import type { Project, ProjectContextSnapshot } from "../types/models";
@@ -30,7 +30,20 @@ export function ProjectsView({
   const [editTitle, setEditTitle] = useState("");
   const [editDomain, setEditDomain] = useState("");
   const [editStatus, setEditStatus] = useState("active");
+  const [editDeadline, setEditDeadline] = useState("");
   const [editDesc, setEditDesc] = useState("");
+
+  useEffect(() => {
+    if (!showCreate && !editing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowCreate(false);
+        setEditing(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showCreate, editing]);
 
   const [title, setTitle] = useState("");
   const [domain, setDomain] = useState("software");
@@ -87,6 +100,7 @@ export function ProjectsView({
         title: editTitle,
         domain: editDomain,
         status: editStatus,
+        target_deadline: editDeadline || null,
         description: editDesc,
       });
       await onProjectsChanged();
@@ -225,6 +239,7 @@ export function ProjectsView({
                         setEditTitle(p.title);
                         setEditDomain(p.domain);
                         setEditStatus(p.status);
+                        setEditDeadline(p.target_deadline ?? "");
                         setEditDesc(p.description);
                       }}
                     >
@@ -369,6 +384,15 @@ export function ProjectsView({
                     <option value="archived">archived</option>
                   </select>
                 </div>
+              </div>
+              <div>
+                <label className="muted">Target Deadline (optional)</label>
+                <input
+                  className="input"
+                  type="date"
+                  value={editDeadline}
+                  onChange={(e) => setEditDeadline(e.target.value)}
+                />
               </div>
               <div>
                 <label className="muted">Description</label>

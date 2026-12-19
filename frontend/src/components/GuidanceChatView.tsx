@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bot, Check, Copy, Send, Sparkles, User as UserIcon, X } from "lucide-react";
 import { api } from "../api/client";
 import type { ProjectContextSnapshot, Proposal } from "../types/models";
@@ -103,6 +103,26 @@ export function GuidanceChatView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setMessages([
+      {
+        role: "assistant",
+        moduleName: "Context-Aware Agent",
+        provider: "ready",
+        text:
+          "### Connected to Project & GitHub SDLC Context\n" +
+          "- Ask anything about your project, tasks, requirements, tests, architecture, or linked GitHub repo.\n" +
+          "- Every suggested change is staged as a Proposal—nothing mutates authoritative state without your approval.",
+      },
+    ]);
+    setError(null);
+  }, [projectId]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length, busy]);
 
   const activeModule = GUIDANCE_MODULES.find((m) => m.id === selectedModule)!;
   const pendingProposals = proposals.filter((p) => p.status === "pending");
@@ -252,6 +272,7 @@ export function GuidanceChatView({
                 </div>
               </div>
             )}
+            <div ref={messagesEndRef} />
           </div>
 
           <div className="row" style={{ gap: 6 }}>

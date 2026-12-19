@@ -173,3 +173,41 @@ def test_dependency_cycle_rejected_on_approval(client: TestClient) -> None:
         ).status_code
         == 422
     )
+
+
+def test_duplicate_code_or_skill_returns_409_not_500(client: TestClient) -> None:
+    headers, project_id = _setup_user_and_project(client)
+
+    for _ in range(2):
+        p = client.post(
+            f"/api/v1/projects/{project_id}/proposals",
+            headers=headers,
+            json={
+                "proposer_type": "user",
+                "target_entity_type": "task",
+                "operation": "create",
+                "payload_json": {"code": "TSK-DUP", "title": "Task"},
+            },
+        ).json()
+        resp = client.post(
+            f"/api/v1/projects/{project_id}/proposals/{p['id']}/approve",
+            headers=headers,
+        )
+    assert resp.status_code == 409
+
+    for _ in range(2):
+        s = client.post(
+            f"/api/v1/projects/{project_id}/proposals",
+            headers=headers,
+            json={
+                "proposer_type": "user",
+                "target_entity_type": "skill",
+                "operation": "create",
+                "payload_json": {"name": "PostgreSQL", "current_level": 2, "target_level": 4},
+            },
+        ).json()
+        s_resp = client.post(
+            f"/api/v1/projects/{project_id}/proposals/{s['id']}/approve",
+            headers=headers,
+        )
+    assert s_resp.status_code == 409

@@ -5,7 +5,7 @@ import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -45,7 +45,8 @@ def register(
     payload: UserRegister,
     db: Annotated[Session, Depends(get_db)],
 ) -> TokenResponse:
-    existing = db.scalar(select(User).where(User.email == payload.email))
+    normalized_email = payload.email.strip().lower()
+    existing = db.scalar(select(User).where(func.lower(User.email) == normalized_email))
     if existing is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -53,9 +54,9 @@ def register(
         )
 
     user = User(
-        email=payload.email,
+        email=normalized_email,
         hashed_password=hash_password(payload.password),
-        full_name=payload.full_name,
+        full_name=payload.full_name.strip(),
         role=payload.role,
     )
     db.add(user)
@@ -71,7 +72,8 @@ def login(
     payload: UserLogin,
     db: Annotated[Session, Depends(get_db)],
 ) -> TokenResponse:
-    user = db.scalar(select(User).where(User.email == payload.email))
+    normalized_email = payload.email.strip().lower()
+    user = db.scalar(select(User).where(func.lower(User.email) == normalized_email))
     if user is None or not verify_password(payload.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -106,7 +108,8 @@ def forgot_password(
             detail="Email delivery (RESEND_API_KEY or SMTP) is not configured on this server.",
         )
 
-    user = db.scalar(select(User).where(User.email == payload.email))
+    normalized_email = payload.email.strip().lower()
+    user = db.scalar(select(User).where(func.lower(User.email) == normalized_email))
     delivery_mode = (
         "email" if (settings.smtp_host or settings.resend_api_key) else "dev_preview"
     )
@@ -159,7 +162,8 @@ def reset_password(
 ) -> MessageResponse:
     """Verify the 6-digit MFA OTP and update the user's password."""
     now = datetime.now(timezone.utc)
-    user = db.scalar(select(User).where(User.email == payload.email))
+    normalized_email = payload.email.strip().lower()
+    user = db.scalar(select(User).where(func.lower(User.email) == normalized_email))
     if user is None or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
