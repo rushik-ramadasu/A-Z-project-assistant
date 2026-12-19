@@ -167,7 +167,7 @@ export function AuthScreen({
                 type="text"
                 required
                 minLength={2}
-                placeholder="e.g. Rushik Ramadasu"
+                placeholder="e.g. John Wick"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
               />
