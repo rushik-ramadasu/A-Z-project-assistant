@@ -155,7 +155,7 @@ export function AuthScreen({
       )}
 
       {(mode === "login" || mode === "register") && (
-        <form onSubmit={handleLoginOrRegister} className="stack">
+        <form onSubmit={handleLoginOrRegister} className="stack" autoComplete="on">
           {mode === "register" && (
             <div>
               <label htmlFor="auth-name" className="muted">
@@ -163,6 +163,8 @@ export function AuthScreen({
               </label>
               <input
                 id="auth-name"
+                name="name"
+                autoComplete="name"
                 className="input"
                 type="text"
                 required
@@ -180,6 +182,8 @@ export function AuthScreen({
             </label>
             <input
               id="auth-email"
+              name="email"
+              autoComplete="email"
               className="input"
               type="email"
               required
@@ -211,6 +215,8 @@ export function AuthScreen({
             </div>
             <input
               id="auth-password"
+              name="password"
+              autoComplete={mode === "login" ? "current-password" : "new-password"}
               className="input"
               type="password"
               required

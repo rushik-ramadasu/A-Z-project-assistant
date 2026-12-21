@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./az_assistant.db"
     jwt_secret_key: str = "dev-only-secret-change-in-production-32bytes"
     jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: int = 60
+    access_token_expire_minutes: int = 10080  # 7 days
     cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000"]
 
     # Email settings for MFA / Password Reset OTP (Resend HTTPS API or SMTP)
