@@ -16,6 +16,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Sun,
+  Users,
   X,
 } from "lucide-react";
 import { api, getStoredToken, setStoredToken } from "./api/client";
@@ -29,6 +30,7 @@ import { ProjectsView } from "./components/ProjectsView";
 import { ProposalsAuditView } from "./components/ProposalsAuditView";
 import { SDLCTrackerView } from "./components/SDLCTrackerView";
 import { TaskTimelineView } from "./components/TaskTimelineView";
+import { TeamView } from "./components/TeamView";
 import { ToastList, type ToastItem } from "./components/Toast";
 import { useTheme } from "./hooks/useTheme";
 import type {
@@ -47,6 +49,7 @@ type TabKey =
   | "proposals"
   | "research"
   | "sdlc"
+  | "team"
   | "audit";
 
 export default function App() {
@@ -190,6 +193,7 @@ export default function App() {
     { key: "proposals", label: "Proposals & Approvals", icon: CheckSquare, badge: pendingCount },
     { key: "research", label: "Learning & Research", icon: BookOpen },
     { key: "sdlc", label: "SDLC Tracker", icon: GitBranch },
+    { key: "team", label: "Team & Permissions", icon: Users },
     { key: "audit", label: "Audit Logs", icon: History },
   ];
 
@@ -403,6 +407,9 @@ export default function App() {
                 onRefreshProject={refreshProjectData}
                 onNotify={notify}
               />
+            )}
+            {tab === "team" && (
+              <TeamView project={activeProject} onNotify={notify} />
             )}
             {tab === "audit" && (
               <AuditLogsView

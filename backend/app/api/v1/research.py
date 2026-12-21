@@ -20,7 +20,7 @@ from app.models.enums import (
 )
 from app.models.governance import Proposal
 from app.models.user import User
-from app.services.project_service import get_owned_project
+from app.services.project_service import get_accessible_project, require_project_edit
 
 router = APIRouter(prefix="/projects/{project_id}/research", tags=["research"])
 
@@ -40,7 +40,7 @@ def search_research_papers(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
     """Search real scholarly papers via the OpenAlex public API (no API key needed)."""
-    get_owned_project(db, project_id, current_user)
+    get_accessible_project(db, project_id, current_user)
     try:
         resp = httpx.get(
             "https://api.openalex.org/works",
@@ -97,7 +97,7 @@ def save_paper_as_evidence_proposal(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
     """Stage a scholarly paper as a pending Evidence Proposal (human-in-the-loop)."""
-    get_owned_project(db, project_id, current_user)
+    require_project_edit(db, project_id, current_user)
     proposal = Proposal(
         project_id=project_id,
         created_by_user_id=current_user.id,
@@ -132,7 +132,7 @@ def get_learning_roadmap(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
     """Build a deterministic, prioritized study roadmap from accepted Skill gaps."""
-    get_owned_project(db, project_id, current_user)
+    get_accessible_project(db, project_id, current_user)
     skills = list(
         db.scalars(
             select(Skill).where(

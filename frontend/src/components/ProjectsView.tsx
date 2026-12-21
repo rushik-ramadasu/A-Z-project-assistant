@@ -55,6 +55,11 @@ export function ProjectsView({
   const [ghToken, setGhToken] = useState("");
   const [importingGh, setImportingGh] = useState(false);
 
+  const [createRepoToo, setCreateRepoToo] = useState(false);
+  const [newRepoName, setNewRepoName] = useState("");
+  const [newRepoPrivate, setNewRepoPrivate] = useState(false);
+  const [newRepoToken, setNewRepoToken] = useState("");
+
   const filtered = useMemo(() => {
     return projects
       .filter((p) => {
@@ -106,11 +111,38 @@ export function ProjectsView({
         description,
         target_deadline: deadline || null,
       });
+      if (createRepoToo) {
+        const slug = (newRepoName || title)
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9._-]+/g, "-")
+          .replace(/^-+|-+$/g, "");
+        try {
+          await api.createGitHubRepoForProject(created.id, {
+            repo_name: slug || "new-project",
+            description,
+            private: newRepoPrivate,
+            github_token: newRepoToken.trim(),
+          });
+          onNotify("success", `Project "${created.title}" & GitHub repo "${slug}" created!`);
+        } catch (ghErr) {
+          onNotify(
+            "error",
+            `Project created, but GitHub repo creation failed: ${
+              ghErr instanceof Error ? ghErr.message : "unknown error"
+            }`
+          );
+        }
+      } else {
+        onNotify("success", `Project "${created.title}" created.`);
+      }
       onProjectCreated(created);
-      onNotify("success", `Project "${created.title}" created.`);
       setTitle("");
       setDescription("");
       setDeadline("");
+      setCreateRepoToo(false);
+      setNewRepoName("");
+      setNewRepoToken("");
       setShowCreate(false);
     } catch (err) {
       onNotify("error", err instanceof Error ? err.message : "Failed to create project");
@@ -382,6 +414,44 @@ export function ProjectsView({
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                 />
+              </div>
+              <div className="kanban-item stack" style={{ gap: 8 }}>
+                <label className="row" style={{ gap: 8, cursor: "pointer", fontSize: "0.86rem" }}>
+                  <input
+                    type="checkbox"
+                    checked={createRepoToo}
+                    onChange={(e) => setCreateRepoToo(e.target.checked)}
+                  />
+                  <strong>Also create a new GitHub repository</strong>
+                </label>
+                {createRepoToo && (
+                  <div className="stack" style={{ gap: 8 }}>
+                    <div className="row">
+                      <input
+                        className="input"
+                        style={{ flex: 2 }}
+                        placeholder="Repo name (defaults to project title)"
+                        value={newRepoName}
+                        onChange={(e) => setNewRepoName(e.target.value)}
+                      />
+                      <label className="row muted" style={{ fontSize: "0.8rem", gap: 5 }}>
+                        <input
+                          type="checkbox"
+                          checked={newRepoPrivate}
+                          onChange={(e) => setNewRepoPrivate(e.target.checked)}
+                        />
+                        Private
+                      </label>
+                    </div>
+                    <input
+                      className="input"
+                      type="password"
+                      placeholder="GitHub PAT with repo scope (optional if GITHUB_TOKEN is set on server)"
+                      value={newRepoToken}
+                      onChange={(e) => setNewRepoToken(e.target.value)}
+                    />
+                  </div>
+                )}
               </div>
               <div className="row" style={{ justifyContent: "flex-end" }}>
                 <button type="button" className="btn" onClick={() => setShowCreate(false)}>

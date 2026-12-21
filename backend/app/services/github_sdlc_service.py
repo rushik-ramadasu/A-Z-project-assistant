@@ -564,6 +564,81 @@ def _recompute_drift_alerts(
         )
 
 
+def create_github_repository(
+    db: Session,
+    project: Project,
+    user: User,
+    repo_name: str,
+    *,
+    description: str = "",
+    private: bool = False,
+    github_token: str | None = None,
+) -> GitHubRepository:
+    """Create a brand new GitHub repository via the GitHub REST API and link it to the project."""
+    effective_token = (github_token or settings.github_token or "").strip() or None
+    if not effective_token:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A GitHub Personal Access Token (with repo creation scope) is required to create a new repository.",
+        )
+
+    clean_name = re.sub(r"[^A-Za-z0-9._-]+", "-", repo_name.strip()).strip("-")
+    if not clean_name:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Invalid repository name.",
+        )
+
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {effective_token}",
+        "User-Agent": "A-Z-Project-Assistant",
+    }
+    resp = httpx.post(
+        "https://api.github.com/user/repos",
+        headers=headers,
+        json={
+            "name": clean_name,
+            "description": description or project.description or "",
+            "private": private,
+            "auto_init": True,
+        },
+        timeout=20.0,
+    )
+    if resp.status_code == 401:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid GitHub token.",
+        )
+    if resp.status_code == 403:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="GitHub token does not have permission to create repositories.",
+        )
+    if resp.status_code == 422:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Repository '{clean_name}' already exists or name was rejected by GitHub.",
+        )
+    resp.raise_for_status()
+    data = resp.json()
+    html_url = data.get("html_url", "")
+    repo = link_repository(db, project, user, html_url)
+    record_audit_event(
+        db,
+        project_id=project.id,
+        actor_user_id=user.id,
+        actor_type=ActorType.USER,
+        entity_type="github_repository",
+        entity_id=repo.id,
+        action="github_repo_created",
+        after_state={"repo_name": clean_name, "html_url": html_url, "private": private},
+    )
+    db.commit()
+    db.refresh(repo)
+    return repo
+
+
 def get_sdlc_status(db: Session, project: Project) -> dict:
     repo = _get_repo_for_project(db, project.id)
     if repo is None:

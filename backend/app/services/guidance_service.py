@@ -349,6 +349,11 @@ def _call_openai(full_prompt: str) -> str:
     return data["choices"][0]["message"]["content"]
 
 
+def _plural(count: int, singular: str, plural: str | None = None) -> str:
+    word = singular if count == 1 else (plural or f"{singular}s")
+    return f"{count} {word}"
+
+
 def _build_deterministic_guidance(
     project: Project,
     ctx: dict[str, Any],
@@ -357,6 +362,7 @@ def _build_deterministic_guidance(
 ) -> str:
     """Context-aware guidance generated deterministically from real project + GitHub data."""
     sig = ctx["signals"]
+    lowered = prompt.lower()
     lines: list[str] = [
         f"### {MODULE_NAMES[module_id]} — {project.title}",
         f"- Progress: {sig['tasks_done']}/{sig['tasks_total']} accepted tasks done ({sig['task_completion_pct']}%), {sig['requirements_validated']}/{sig['requirements_total']} requirements validated.",
@@ -364,7 +370,12 @@ def _build_deterministic_guidance(
 
     if sig["github_repo"]:
         lines.append(
-            f"- GitHub SDLC: Connected to {sig['github_repo']} ({sig['github_open_issues']} open issues, {sig['github_open_prs']} open PRs, {sig['github_failing_ci']} failing CI runs, {sig['open_drift_alerts']} drift alerts)."
+            "- GitHub SDLC: Connected to "
+            f"{sig['github_repo']} "
+            f"({_plural(sig['github_open_issues'], 'open issue')}, "
+            f"{_plural(sig['github_open_prs'], 'open PR')}, "
+            f"{_plural(sig['github_failing_ci'], 'failing CI run')}, "
+            f"{_plural(sig['open_drift_alerts'], 'drift alert')})."
         )
     else:
         lines.append(
@@ -374,32 +385,37 @@ def _build_deterministic_guidance(
     if ctx["failing_ci"]:
         top_ci = ctx["failing_ci"][0]
         lines.append(
-            f"- Priority Alert: CI workflow '{top_ci.workflow_name}' is failing on branch {top_ci.branch}. Fix this before merging new work."
+            f"- Priority CI Alert: Workflow '{top_ci.workflow_name}' is failing on branch {top_ci.branch}. Fix this before merging new work."
         )
 
     if ctx["blocked_tasks"]:
         blocked_codes = ", ".join(t.code for t in ctx["blocked_tasks"][:5])
         lines.append(f"- Blocked Tasks: {blocked_codes} — resolve predecessor dependencies or blockers first.")
 
+    # Surface real actionable improvements when user asks how to improve / what to do next
+    is_improvement_query = any(
+        kw in lowered for kw in ("better", "improve", "new thing", "suggest", "next", "what should", "recommend")
+    )
+
     if module_id == 1:
         lines.append("### Recommended Next Steps")
         if not ctx["reqs"]:
-            lines.append("- Define your first 3–5 core functional requirements (REQ-001..REQ-005) with clear acceptance criteria.")
+            lines.append("- Define 3–5 core functional requirements (REQ-001..REQ-005) with measurable acceptance criteria.")
         else:
-            lines.append(f"- Review your {len(ctx['untested_reqs'])} unvalidated requirement(s) and attach acceptance criteria + TestCases.")
+            lines.append(f"- Review your {_plural(len(ctx['untested_reqs']), 'unvalidated requirement')} and attach acceptance criteria + TestCases.")
     elif module_id == 3:
         lines.append("### Skill Gap Analysis")
         if ctx["skill_gaps"]:
             for s in ctx["skill_gaps"][:4]:
                 lines.append(f"- {s.name}: level {s.current_level} -> {s.target_level} (gap: {s.target_level - s.current_level}).")
         else:
-            lines.append("- Add target skills (or import languages from your GitHub repo in SDLC Tracker) to compute skill gaps.")
+            lines.append("- Add target skills in Learning & Research (or import languages from GitHub) to generate a study roadmap.")
     elif module_id == 4:
         lines.append("### Architecture & Design Guidance")
         if ctx["decisions"]:
             lines.append(f"- {len(ctx['decisions'])} ADR(s) recorded. Keep trade-offs and rejected options documented before major refactors.")
         else:
-            lines.append("- Record your first architecture decision (DEC-001) covering backend, DB, and auth trade-offs.")
+            lines.append("- Record your first architecture decision (DEC-001) covering backend, database, and auth trade-offs.")
     elif module_id == 5:
         lines.append("### Planning & Roadmap")
         open_todos = [t for t in ctx["tasks"] if t.status == TaskStatus.TODO]
@@ -407,12 +423,14 @@ def _build_deterministic_guidance(
             for t in open_todos[:4]:
                 lines.append(f"- Next up: {t.code} — {t.title} ({t.estimated_hours}h est.)")
         elif ctx["open_issues"]:
-            lines.append("- Use 'Import Issues as Proposals' in SDLC Tracker to turn open GitHub issues into tracked tasks.")
+            lines.append("- Use 'Import into Project' in SDLC Tracker to turn open GitHub issues into tracked tasks.")
         else:
             lines.append("- Break your next milestone into 2–6 hour tasks and link dependencies to detect cycles early.")
     elif module_id == 6:
         lines.append("### Progress & Risk Check")
-        lines.append(f"- Open drift alerts: {sig['open_drift_alerts']}. Resolve 'done_without_evidence' and 'untested_requirement' alerts before final review.")
+        lines.append(
+            f"- Open drift alerts: {sig['open_drift_alerts']}. Resolve 'done_without_evidence' and 'untested_requirement' alerts before final review."
+        )
     elif module_id == 7:
         lines.append("### Development & Debugging Focus")
         if ctx["open_issues"]:
@@ -433,13 +451,34 @@ def _build_deterministic_guidance(
         lines.append("### Documentation & Deployment Checklist")
         lines.append("- Verify README setup/env vars, run pytest + frontend build, and confirm Dockerfile & render.yaml health checks.")
     else:
-        lines.append("### Context-Grounded Guidance")
-        if ctx["untested_reqs"]:
-            lines.append(f"- {len(ctx['untested_reqs'])} requirement(s) still need passing test validation.")
-        if ctx["open_issues"]:
-            lines.append(f"- {len(ctx['open_issues'])} open GitHub issue(s) can be imported as task proposals.")
+        lines.append("### Concrete Ways to Improve This Project Right Now")
 
-    lines.append(f"- Request noted: \"{prompt[:120]}\"")
+    # Always append specific, gap-based suggestions for empty/early projects or improvement queries
+    suggestions: list[str] = []
+    if ctx["alerts"]:
+        for alert in ctx["alerts"][:3]:
+            suggestions.append(f"Resolve drift alert ({alert.alert_type}): {alert.summary}")
+    if not ctx["reqs"]:
+        suggestions.append("Define core Requirements (REQ-001+) in Learning & Research so progress and test coverage can be tracked.")
+    if not ctx["tasks"]:
+        suggestions.append("Create initial 2–6 hour Tasks on the Task Board (or import GitHub issues) and link dependencies for DAG scheduling.")
+    if ctx["reqs"] and not ctx["test_cases"]:
+        suggestions.append("Add TestCases linked to your requirements so you can validate them with passing evidence.")
+    if not ctx["decisions"]:
+        suggestions.append("Record key Architecture Decisions (DEC-001) explaining stack, data model, and trade-offs.")
+    if not ctx["skills"]:
+        suggestions.append("Add your project's key Skills (or import languages from GitHub) to unlock the prioritized Learning Roadmap.")
+    if sig["github_repo"] and sig["github_failing_ci"] == 0 and not ctx["ci_runs"]:
+        suggestions.append("Add a GitHub Actions CI workflow (tests + build) so the SDLC Tracker monitors build health automatically.")
+    if ctx["commits"] and any(not c.linked_task_codes and not c.linked_req_codes for c in ctx["commits"]):
+        suggestions.append("Start referencing TSK-xxx / REQ-xxx in commit messages (e.g. 'feat(TSK-001): ...') for automatic traceability.")
+
+    if is_improvement_query or module_id == 10:
+        for s in suggestions[:5]:
+            lines.append(f"- {s}")
+        if not suggestions:
+            lines.append("- Project hygiene looks solid! Consider running Literature Research (OpenAlex) to attach citations or preparing final deployment docs.")
+
     return "\n".join(lines)
 
 

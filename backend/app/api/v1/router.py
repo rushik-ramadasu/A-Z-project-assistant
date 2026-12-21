@@ -10,6 +10,7 @@ from app.api.v1 import (
     projects,
     proposals,
     research,
+    team,
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -22,3 +23,4 @@ api_router.include_router(github_sdlc.router)
 api_router.include_router(guidance.router)
 api_router.include_router(planning.router)
 api_router.include_router(research.router)
+api_router.include_router(team.router)

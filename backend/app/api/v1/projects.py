@@ -75,7 +75,7 @@ def get_project(
     db: Annotated[Session, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ProjectRead:
-    project = project_service.get_owned_project(db, project_id, current_user)
+    project = project_service.get_accessible_project(db, project_id, current_user)
     return ProjectRead.model_validate(project)
 
 

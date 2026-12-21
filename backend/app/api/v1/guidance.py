@@ -8,7 +8,7 @@ from app.core.security import get_current_user
 from app.models.user import User
 from app.schemas.guidance import GuidanceQueryRequest, GuidanceQueryResponse
 from app.services import guidance_service
-from app.services.project_service import get_owned_project
+from app.services.project_service import get_accessible_project, require_project_edit
 
 router = APIRouter(prefix="/projects/{project_id}/guidance", tags=["guidance"])
 
@@ -21,7 +21,11 @@ def query_guidance(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> GuidanceQueryResponse:
     """Run a context-aware AI guidance query grounded in project + GitHub SDLC state."""
-    project = get_owned_project(db, project_id, current_user)
+    project = (
+        require_project_edit(db, project_id, current_user)
+        if payload.propose_changes
+        else get_accessible_project(db, project_id, current_user)
+    )
     result = guidance_service.run_guidance_query(
         db,
         project,
@@ -40,6 +44,6 @@ def get_guidance_history(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
     """Return tracked AI Guidance Agent query history for this project."""
-    project = get_owned_project(db, project_id, current_user)
+    project = get_accessible_project(db, project_id, current_user)
     items = guidance_service.list_guidance_history(db, project.id)
     return {"project_id": project.id, "total": len(items), "items": items}

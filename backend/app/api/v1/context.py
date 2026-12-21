@@ -19,7 +19,7 @@ from app.models.context import (
 from app.models.enums import ApprovalState
 from app.models.user import User
 from app.schemas.context import ProjectContextSnapshot
-from app.services.project_service import get_owned_project
+from app.services.project_service import get_accessible_project
 
 router = APIRouter(prefix="/projects/{project_id}/context", tags=["context"])
 
@@ -31,7 +31,7 @@ def get_project_context(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ProjectContextSnapshot:
     """Return all accepted (authoritative) context records for a project."""
-    get_owned_project(db, project_id, current_user)
+    get_accessible_project(db, project_id, current_user)
 
     def _accepted(model):
         return list(

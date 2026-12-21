@@ -9,7 +9,11 @@ from app.models.enums import ProposalStatus
 from app.models.user import User
 from app.schemas.governance import ProposalCreate, ProposalRead, ProposalReview
 from app.services import approval_service
-from app.services.project_service import get_owned_project
+from app.services.project_service import (
+    get_accessible_project,
+    require_project_approve,
+    require_project_edit,
+)
 
 router = APIRouter(prefix="/projects/{project_id}/proposals", tags=["proposals"])
 
@@ -21,7 +25,7 @@ def create_proposal(
     db: Annotated[Session, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ProposalRead:
-    get_owned_project(db, project_id, current_user)
+    require_project_edit(db, project_id, current_user)
     proposal = approval_service.create_proposal(db, project_id, current_user, payload)
     return ProposalRead.model_validate(proposal)
 
@@ -33,7 +37,7 @@ def list_proposals(
     current_user: Annotated[User, Depends(get_current_user)],
     status_filter: Annotated[ProposalStatus | None, Query(alias="status")] = None,
 ) -> list[ProposalRead]:
-    get_owned_project(db, project_id, current_user)
+    get_accessible_project(db, project_id, current_user)
     proposals = approval_service.list_proposals(db, project_id, status_filter=status_filter)
     return [ProposalRead.model_validate(p) for p in proposals]
 
@@ -46,7 +50,7 @@ def approve_proposal(
     current_user: Annotated[User, Depends(get_current_user)],
     review: ProposalReview | None = None,
 ) -> ProposalRead:
-    get_owned_project(db, project_id, current_user)
+    require_project_approve(db, project_id, current_user)
     note = review.review_note if review else ""
     proposal = approval_service.approve_proposal(
         db, project_id, proposal_id, current_user, review_note=note
@@ -62,7 +66,7 @@ def reject_proposal(
     current_user: Annotated[User, Depends(get_current_user)],
     review: ProposalReview | None = None,
 ) -> ProposalRead:
-    get_owned_project(db, project_id, current_user)
+    require_project_approve(db, project_id, current_user)
     note = review.review_note if review else ""
     proposal = approval_service.reject_proposal(
         db, project_id, proposal_id, current_user, review_note=note

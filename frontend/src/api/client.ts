@@ -205,6 +205,73 @@ export const api = {
   }> {
     return request(`/api/v1/projects/${projectId}/research/learning-roadmap`);
   },
+  createGitHubRepoForProject(
+    projectId: string,
+    data: {
+      repo_name: string;
+      description?: string;
+      private?: boolean;
+      github_token?: string;
+    }
+  ): Promise<GitHubSDLCStatus> {
+    return request<GitHubSDLCStatus>(`/api/v1/projects/${projectId}/github/create-repo`, {
+      method: "POST",
+      body: JSON.stringify({
+        repo_name: data.repo_name,
+        description: data.description ?? "",
+        private: data.private ?? false,
+        github_token: data.github_token || null,
+      }),
+    });
+  },
+  listMembers(projectId: string): Promise<{
+    project_id: string;
+    is_owner: boolean;
+    owner: {
+      user_id: string;
+      email: string;
+      full_name: string;
+      role: string;
+      can_edit: boolean;
+      can_approve: boolean;
+    };
+    members: Array<{
+      id: string;
+      user_id: string;
+      email: string;
+      full_name: string;
+      role: string;
+      can_edit: boolean;
+      can_approve: boolean;
+      created_at: string;
+    }>;
+  }> {
+    return request(`/api/v1/projects/${projectId}/members`);
+  },
+  addMember(
+    projectId: string,
+    data: { email: string; role: "editor" | "viewer"; can_edit: boolean; can_approve: boolean }
+  ) {
+    return request(`/api/v1/projects/${projectId}/members`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  updateMember(
+    projectId: string,
+    memberId: string,
+    data: { role?: "editor" | "viewer"; can_edit?: boolean; can_approve?: boolean }
+  ) {
+    return request(`/api/v1/projects/${projectId}/members/${memberId}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    });
+  },
+  removeMember(projectId: string, memberId: string): Promise<void> {
+    return request<void>(`/api/v1/projects/${projectId}/members/${memberId}`, {
+      method: "DELETE",
+    });
+  },
   getPlanningSummary(projectId: string): Promise<PlanningSummary> {
     return request<PlanningSummary>(`/api/v1/projects/${projectId}/planning/summary`);
   },
