@@ -63,12 +63,15 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((v) => !v);
+      } else if (e.key === "Escape") {
+        setShowLogoutConfirm(false);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -278,7 +281,7 @@ export default function App() {
           </button>
           <button
             className="nav-btn"
-            onClick={handleLogout}
+            onClick={() => setShowLogoutConfirm(true)}
             title={collapsed ? "Sign Out" : undefined}
           >
             <span className="nav-btn-left">
@@ -436,6 +439,52 @@ export default function App() {
           setError(null);
         }}
       />
+
+      {showLogoutConfirm && (
+        <div className="modal-backdrop" onClick={() => setShowLogoutConfirm(false)}>
+          <div
+            className="modal-content card stack"
+            style={{ maxWidth: 380, boxShadow: "var(--shadow-lg)" }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <h3 className="card-title" style={{ margin: 0 }}>
+                Sign Out?
+              </h3>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setShowLogoutConfirm(false)}
+                aria-label="Close modal"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="muted" style={{ margin: 0 }}>
+              Do you want to sign out of A-Z Project Assistant?
+            </p>
+            <div className="row" style={{ justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setShowLogoutConfirm(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => {
+                  setShowLogoutConfirm(false);
+                  handleLogout();
+                }}
+              >
+                <LogOut size={14} /> Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ToastList
         toasts={toasts}
