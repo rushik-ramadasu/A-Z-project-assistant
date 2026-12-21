@@ -1,3 +1,4 @@
+import time
 from typing import Any
 
 import httpx
@@ -16,6 +17,7 @@ from app.models.context import (
     TestCase,
 )
 from app.models.enums import (
+    ActorType,
     ApprovalState,
     CIConclusion,
     DriftAlertStatus,
@@ -37,9 +39,10 @@ from app.models.github_sdlc import (
     GitHubRepository,
     SDLCDriftAlert,
 )
-from app.models.governance import Proposal
+from app.models.governance import AIGuidanceLog, Proposal
 from app.models.project import Project
 from app.models.user import User
+from app.services.audit_service import record_audit_event
 
 MODULE_NAMES: dict[int, str] = {
     1: "Idea & Requirement Analysis",
@@ -525,6 +528,7 @@ def run_guidance_query(
     propose_changes: bool = True,
 ) -> dict[str, Any]:
     """Execute a context-aware guidance query using Gemini/OpenAI or deterministic engine."""
+    started = time.perf_counter()
     resolved_module = route_module(prompt, module_id)
     ctx = _collect_context(db, project)
 
@@ -556,6 +560,39 @@ def run_guidance_query(
         else None
     )
 
+    latency_ms = int((time.perf_counter() - started) * 1000)
+    log = AIGuidanceLog(
+        project_id=project.id,
+        user_id=user.id,
+        module_id=resolved_module,
+        module_name=MODULE_NAMES[resolved_module],
+        provider=provider,
+        prompt_preview=prompt.strip()[:300],
+        latency_ms=latency_ms,
+        staged_proposal_id=staged.id if staged is not None else None,
+    )
+    db.add(log)
+    db.flush()
+
+    record_audit_event(
+        db,
+        project_id=project.id,
+        actor_user_id=user.id,
+        actor_type=ActorType.SYSTEM,
+        proposal_id=staged.id if staged is not None else None,
+        entity_type="ai_guidance",
+        entity_id=log.id,
+        action="ai_query_completed",
+        after_state={
+            "provider": provider,
+            "module_id": resolved_module,
+            "module_name": MODULE_NAMES[resolved_module],
+            "latency_ms": latency_ms,
+            "staged_proposal_id": staged.id if staged is not None else None,
+        },
+    )
+    db.commit()
+
     return {
         "module_id": resolved_module,
         "module_name": MODULE_NAMES[resolved_module],
@@ -574,3 +611,25 @@ def run_guidance_query(
             else None
         ),
     }
+
+
+def list_guidance_history(db: Session, project_id: str, limit: int = 30) -> list[dict[str, Any]]:
+    logs = db.scalars(
+        select(AIGuidanceLog)
+        .where(AIGuidanceLog.project_id == project_id)
+        .order_by(AIGuidanceLog.created_at.desc())
+        .limit(limit)
+    ).all()
+    return [
+        {
+            "id": l.id,
+            "module_id": l.module_id,
+            "module_name": l.module_name,
+            "provider": l.provider,
+            "prompt_preview": l.prompt_preview,
+            "latency_ms": l.latency_ms,
+            "staged_proposal_id": l.staged_proposal_id,
+            "created_at": l.created_at.isoformat(),
+        }
+        for l in logs
+    ]

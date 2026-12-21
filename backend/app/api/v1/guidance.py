@@ -31,3 +31,15 @@ def query_guidance(
         propose_changes=payload.propose_changes,
     )
     return GuidanceQueryResponse.model_validate(result)
+
+
+@router.get("/history")
+def get_guidance_history(
+    project_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> dict:
+    """Return tracked AI Guidance Agent query history for this project."""
+    project = get_owned_project(db, project_id, current_user)
+    items = guidance_service.list_guidance_history(db, project.id)
+    return {"project_id": project.id, "total": len(items), "items": items}

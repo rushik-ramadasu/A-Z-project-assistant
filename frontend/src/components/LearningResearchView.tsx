@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Plus } from "lucide-react";
+import { BookOpen, ExternalLink, GraduationCap, Plus, Search } from "lucide-react";
 import { api } from "../api/client";
 import type { ProjectContextSnapshot } from "../types/models";
 import { nextCode } from "../utils/codes";
@@ -42,6 +42,78 @@ export function LearningResearchView({
   const [evTitle, setEvTitle] = useState("");
   const [evUrl, setEvUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
+
+  const [paperQuery, setPaperQuery] = useState("");
+  const [searchingPapers, setSearchingPapers] = useState(false);
+  const [papers, setPapers] = useState<
+    Array<{
+      title: string;
+      authors: string[];
+      year: number | null;
+      venue: string;
+      cited_by_count: number;
+      source_url: string;
+      citation_text: string;
+    }>
+  >([]);
+  const [roadmap, setRoadmap] = useState<{
+    total_gaps: number;
+    total_study_hours: number;
+    items: Array<{
+      skill_id: string;
+      name: string;
+      current_level: number;
+      target_level: number;
+      gap: number;
+      priority_score: number;
+      estimated_study_hours: number;
+      recommended_path: string;
+      search_query: string;
+    }>;
+  } | null>(null);
+
+  useEffect(() => {
+    api
+      .getLearningRoadmap(projectId)
+      .then(setRoadmap)
+      .catch(() => setRoadmap(null));
+  }, [projectId, skills.length]);
+
+  async function handleSearchPapers(e?: React.FormEvent, customQuery?: string) {
+    e?.preventDefault();
+    const q = (customQuery ?? paperQuery).trim();
+    if (!q) return;
+    setPaperQuery(q);
+    setSearchingPapers(true);
+    setError(null);
+    try {
+      const res = await api.searchResearchPapers(projectId, q);
+      setPapers(res.results);
+      if (res.results.length === 0) {
+        onNotify("error", "No papers found for that query.");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Research search failed";
+      setError(msg);
+      onNotify("error", msg);
+    } finally {
+      setSearchingPapers(false);
+    }
+  }
+
+  async function handleSavePaper(paper: {
+    title: string;
+    source_url: string;
+    citation_text: string;
+  }) {
+    try {
+      const res = await api.savePaperAsEvidence(projectId, paper);
+      onNotify("success", res.message);
+      await onRefresh();
+    } catch (err) {
+      onNotify("error", err instanceof Error ? err.message : "Failed to save paper");
+    }
+  }
 
   useEffect(() => {
     setReqCode(nextCode("REQ", reqCodes));
@@ -246,6 +318,112 @@ export function LearningResearchView({
   return (
     <div className="stack">
       {error && <div className="error-banner">{error}</div>}
+
+      {/* Literature Research (OpenAlex Public API) & Learning Roadmap */}
+      <div className="grid-2">
+        <div className="card stack">
+          <h3 className="card-title" style={{ margin: 0 }}>
+            <BookOpen size={17} color="var(--accent-2)" /> Literature Research (OpenAlex)
+          </h3>
+          <form onSubmit={(e) => handleSearchPapers(e)} className="row">
+            <div style={{ position: "relative", flex: 1, minWidth: 180 }}>
+              <Search
+                size={14}
+                style={{ position: "absolute", left: 10, top: 11, color: "var(--muted)" }}
+              />
+              <input
+                className="input"
+                style={{ paddingLeft: 30 }}
+                placeholder="Search papers (e.g. RAG software engineering)"
+                value={paperQuery}
+                onChange={(e) => setPaperQuery(e.target.value)}
+                required
+              />
+            </div>
+            <button className="btn btn-primary btn-sm" type="submit" disabled={searchingPapers}>
+              {searchingPapers ? "Searching..." : "Search"}
+            </button>
+          </form>
+          {papers.length === 0 ? (
+            <div className="muted">
+              Search real scholarly papers via OpenAlex and save citations directly as Evidence
+              proposals.
+            </div>
+          ) : (
+            <div className="stack" style={{ maxHeight: 280, overflowY: "auto", gap: 8 }}>
+              {papers.map((paper, idx) => (
+                <div key={idx} className="kanban-item stack" style={{ gap: 6 }}>
+                  <div style={{ fontWeight: 600, fontSize: "0.86rem" }}>{paper.title}</div>
+                  <div className="muted" style={{ fontSize: "0.75rem" }}>
+                    {paper.authors.join(", ") || "Unknown"} • {paper.year ?? "n.d."} •{" "}
+                    {paper.cited_by_count} citations
+                  </div>
+                  <div className="row" style={{ justifyContent: "space-between" }}>
+                    {paper.source_url ? (
+                      <a
+                        href={paper.source_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-ghost btn-sm"
+                      >
+                        Open Paper <ExternalLink size={12} />
+                      </a>
+                    ) : (
+                      <span />
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => handleSavePaper(paper)}
+                    >
+                      Save as Proposal
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="card stack">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <h3 className="card-title" style={{ margin: 0 }}>
+              <GraduationCap size={18} color="var(--green)" /> Skill-Gap Learning Roadmap
+            </h3>
+            {roadmap && roadmap.total_gaps > 0 && (
+              <span className="badge violet">{roadmap.total_study_hours}h total</span>
+            )}
+          </div>
+          {!roadmap || roadmap.items.length === 0 ? (
+            <div className="muted">
+              Add skills with a target level higher than current level below to generate a
+              prioritized study roadmap.
+            </div>
+          ) : (
+            roadmap.items.map((item) => (
+              <div key={item.skill_id} className="kanban-item stack" style={{ gap: 6 }}>
+                <div className="row" style={{ justifyContent: "space-between" }}>
+                  <strong>{item.name}</strong>
+                  <span className="badge pending">
+                    Gap {item.gap} • ~{item.estimated_study_hours}h
+                  </span>
+                </div>
+                <div className="muted" style={{ fontSize: "0.78rem" }}>
+                  {item.recommended_path}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ alignSelf: "flex-start" }}
+                  onClick={() => handleSearchPapers(undefined, item.search_query)}
+                >
+                  <Search size={12} /> Find Papers for {item.name}
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
       <div className="grid-2">
         <div className="card stack">
           <h3 className="card-title">Requirements ({requirements.length})</h3>

@@ -127,6 +127,84 @@ export const api = {
       method: "DELETE",
     });
   },
+  createProjectFromGitHub(
+    repo_url: string,
+    github_token?: string,
+    auto_import_proposals = true
+  ): Promise<Project> {
+    return request<Project>("/api/v1/projects/from-github", {
+      method: "POST",
+      body: JSON.stringify({
+        repo_url,
+        github_token: github_token || null,
+        auto_import_proposals,
+      }),
+    });
+  },
+  getGuidanceHistory(projectId: string): Promise<{
+    project_id: string;
+    total: number;
+    items: Array<{
+      id: string;
+      module_id: number;
+      module_name: string;
+      provider: string;
+      prompt_preview: string;
+      latency_ms: number;
+      staged_proposal_id: string | null;
+      created_at: string;
+    }>;
+  }> {
+    return request(`/api/v1/projects/${projectId}/guidance/history`);
+  },
+  searchResearchPapers(
+    projectId: string,
+    q: string
+  ): Promise<{
+    query: string;
+    source: string;
+    results: Array<{
+      title: string;
+      authors: string[];
+      year: number | null;
+      venue: string;
+      cited_by_count: number;
+      source_url: string;
+      citation_text: string;
+    }>;
+  }> {
+    return request(
+      `/api/v1/projects/${projectId}/research/search?q=${encodeURIComponent(q)}`
+    );
+  },
+  savePaperAsEvidence(
+    projectId: string,
+    paper: { title: string; source_url: string; citation_text: string }
+  ): Promise<{ proposal_id: string; status: string; message: string }> {
+    return request(`/api/v1/projects/${projectId}/research/save-evidence`, {
+      method: "POST",
+      body: JSON.stringify(paper),
+    });
+  },
+  getLearningRoadmap(projectId: string): Promise<{
+    project_id: string;
+    total_gaps: number;
+    total_study_hours: number;
+    items: Array<{
+      skill_id: string;
+      name: string;
+      category: string;
+      current_level: number;
+      target_level: number;
+      gap: number;
+      priority_score: number;
+      estimated_study_hours: number;
+      recommended_path: string;
+      search_query: string;
+    }>;
+  }> {
+    return request(`/api/v1/projects/${projectId}/research/learning-roadmap`);
+  },
   getPlanningSummary(projectId: string): Promise<PlanningSummary> {
     return request<PlanningSummary>(`/api/v1/projects/${projectId}/planning/summary`);
   },

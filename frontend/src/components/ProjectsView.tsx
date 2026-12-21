@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Calendar, FolderKanban, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { Calendar, FolderKanban, GitBranch, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { api } from "../api/client";
 import type { Project, ProjectContextSnapshot } from "../types/models";
 
@@ -51,6 +51,10 @@ export function ProjectsView({
   const [deadline, setDeadline] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  const [ghUrl, setGhUrl] = useState("");
+  const [ghToken, setGhToken] = useState("");
+  const [importingGh, setImportingGh] = useState(false);
+
   const filtered = useMemo(() => {
     return projects
       .filter((p) => {
@@ -67,6 +71,30 @@ export function ProjectsView({
           : new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
       );
   }, [projects, query, statusFilter, sortBy]);
+
+  async function handleImportFromGitHub(e: React.FormEvent) {
+    e.preventDefault();
+    if (!ghUrl.trim()) return;
+    setImportingGh(true);
+    try {
+      const created = await api.createProjectFromGitHub(
+        ghUrl.trim(),
+        ghToken.trim(),
+        true
+      );
+      setGhUrl("");
+      setGhToken("");
+      onProjectCreated(created);
+      onNotify(
+        "success",
+        `Imported "${created.title}" from GitHub with synced activity and staged proposals.`
+      );
+    } catch (err) {
+      onNotify("error", err instanceof Error ? err.message : "GitHub import failed");
+    } finally {
+      setImportingGh(false);
+    }
+  }
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -129,12 +157,43 @@ export function ProjectsView({
       <div className="row" style={{ justifyContent: "space-between" }}>
         <div>
           <h2 style={{ margin: 0, fontSize: "1.3rem" }}>My Projects</h2>
-          <div className="muted">Select a workspace or create a new software project.</div>
+          <div className="muted">Import directly from a GitHub link or create a blank project.</div>
         </div>
-        <button className="btn btn-primary" onClick={() => setShowCreate(true)}>
-          <Plus size={15} /> New Project
+        <button className="btn" onClick={() => setShowCreate(true)}>
+          <Plus size={15} /> Blank Project
         </button>
       </div>
+
+      {/* Direct GitHub Link Import */}
+      <form onSubmit={handleImportFromGitHub} className="card stack" style={{ gap: 10 }}>
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <strong style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.94rem" }}>
+            <GitBranch size={17} color="var(--accent-2)" /> Import Project Directly from GitHub
+          </strong>
+          <span className="badge violet">1-Click Create + Sync + Proposals</span>
+        </div>
+        <div className="row">
+          <input
+            className="input"
+            style={{ flex: 2, minWidth: 230 }}
+            placeholder="https://github.com/owner/repo  or  owner/repo"
+            value={ghUrl}
+            onChange={(e) => setGhUrl(e.target.value)}
+            required
+          />
+          <input
+            className="input"
+            style={{ flex: 1, minWidth: 180 }}
+            type="password"
+            placeholder="Optional GitHub PAT (private / higher limits)"
+            value={ghToken}
+            onChange={(e) => setGhToken(e.target.value)}
+          />
+          <button className="btn btn-primary" type="submit" disabled={importingGh}>
+            <GitBranch size={15} /> {importingGh ? "Importing..." : "Import Repo"}
+          </button>
+        </div>
+      </form>
 
       <div className="card row" style={{ padding: 14 }}>
         <div style={{ position: "relative", flex: 1, minWidth: 200 }}>

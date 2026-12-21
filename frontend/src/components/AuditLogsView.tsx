@@ -1,16 +1,42 @@
 import { useEffect, useMemo, useState } from "react";
-import { History, Lock, Search, X } from "lucide-react";
+import { Lock, RefreshCw, Search, Terminal, X } from "lucide-react";
 import type { AuditEvent, Project } from "../types/models";
 
 interface AuditLogsViewProps {
   project: Project;
   auditEvents: AuditEvent[];
+  onRefresh: () => Promise<void>;
 }
 
-export function AuditLogsView({ project, auditEvents }: AuditLogsViewProps) {
+function getLevelMeta(ev: AuditEvent): { label: string; color: string } {
+  if (ev.action.includes("rejected") || ev.action.includes("rate_limited")) {
+    return { label: "WARN", color: "var(--amber)" };
+  }
+  if (ev.entity_type === "ai_guidance") {
+    return { label: "AI", color: "var(--accent-hover)" };
+  }
+  if (ev.entity_type === "github_sync" || ev.entity_type === "github_repository") {
+    return { label: "SYNC", color: "var(--accent-2)" };
+  }
+  if (ev.action === "created" || ev.action === "updated" || ev.action === "status_changed") {
+    return { label: "OK", color: "var(--green)" };
+  }
+  return { label: "INFO", color: "var(--muted)" };
+}
+
+export function AuditLogsView({ project, auditEvents, onRefresh }: AuditLogsViewProps) {
   const [query, setQuery] = useState("");
   const [entityFilter, setEntityFilter] = useState("all");
+  const [live, setLive] = useState(true);
   const [selected, setSelected] = useState<AuditEvent | null>(null);
+
+  useEffect(() => {
+    if (!live) return;
+    const timer = window.setInterval(() => {
+      onRefresh();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [live, onRefresh]);
 
   useEffect(() => {
     if (!selected) return;
@@ -27,12 +53,15 @@ export function AuditLogsView({ project, auditEvents }: AuditLogsViewProps) {
   );
 
   const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
     return auditEvents.filter((ev) => {
       const matchesType = entityFilter === "all" || ev.entity_type === entityFilter;
       const matchesQuery =
-        ev.action.toLowerCase().includes(query.toLowerCase()) ||
-        ev.entity_type.toLowerCase().includes(query.toLowerCase()) ||
-        ev.entity_id.toLowerCase().includes(query.toLowerCase());
+        !q ||
+        ev.action.toLowerCase().includes(q) ||
+        ev.entity_type.toLowerCase().includes(q) ||
+        ev.entity_id.toLowerCase().includes(q) ||
+        JSON.stringify(ev.after_state ?? "").toLowerCase().includes(q);
       return matchesType && matchesQuery;
     });
   }, [auditEvents, entityFilter, query]);
@@ -41,14 +70,37 @@ export function AuditLogsView({ project, auditEvents }: AuditLogsViewProps) {
     <div className="stack">
       <div className="row" style={{ justifyContent: "space-between" }}>
         <div>
-          <h2 style={{ margin: 0, fontSize: "1.3rem" }}>Audit Logs</h2>
+          <h2 style={{ margin: 0, fontSize: "1.3rem", display: "flex", alignItems: "center", gap: 8 }}>
+            <Terminal size={19} color="var(--accent)" /> Deployment &amp; Audit Logs
+          </h2>
           <div className="muted">
-            Immutable record of every approved state transition in <strong>{project.title}</strong>.
+            Render-style immutable event stream for <strong>{project.title}</strong> (AI queries,
+            GitHub syncs, approvals, and state changes).
           </div>
         </div>
-        <span className="badge">
-          <Lock size={12} /> Read-Only Integrity Enforced
-        </span>
+        <div className="row">
+          <button
+            className={`btn btn-sm ${live ? "btn-success" : ""}`}
+            onClick={() => setLive((v) => !v)}
+          >
+            <span
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: "50%",
+                background: live ? "var(--green)" : "var(--muted)",
+                display: "inline-block",
+              }}
+            />
+            {live ? "Live (5s)" : "Paused"}
+          </button>
+          <button className="btn btn-sm" onClick={onRefresh}>
+            <RefreshCw size={14} /> Refresh
+          </button>
+          <span className="badge">
+            <Lock size={12} /> Immutable
+          </span>
+        </div>
       </div>
 
       <div className="card row" style={{ padding: 14 }}>
@@ -60,18 +112,18 @@ export function AuditLogsView({ project, auditEvents }: AuditLogsViewProps) {
           <input
             className="input"
             style={{ paddingLeft: 32 }}
-            placeholder="Filter by action, entity type, or entity ID..."
+            placeholder="Search logs, actions, entities, or payload..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
         <select
           className="select"
-          style={{ width: 170 }}
+          style={{ width: 190 }}
           value={entityFilter}
           onChange={(e) => setEntityFilter(e.target.value)}
         >
-          <option value="all">All Entity Types</option>
+          <option value="all">All Event Sources</option>
           {entityTypes.map((t) => (
             <option key={t} value={t}>
               {t}
@@ -80,53 +132,101 @@ export function AuditLogsView({ project, auditEvents }: AuditLogsViewProps) {
         </select>
       </div>
 
-      <div className="card table-wrap" style={{ padding: 0 }}>
-        {filtered.length === 0 ? (
-          <div className="stack" style={{ padding: 32, textAlign: "center" }}>
-            <History size={24} color="var(--muted)" style={{ margin: "0 auto" }} />
-            <div className="muted">No audit events match your filter.</div>
-          </div>
-        ) : (
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Event Type</th>
-                <th>Action</th>
-                <th>Actor</th>
-                <th>Related Project</th>
-                <th>Timestamp</th>
-                <th>Details</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((ev) => (
-                <tr key={ev.id}>
-                  <td>
-                    <span className="badge">{ev.entity_type}</span>
-                  </td>
-                  <td>
-                    <strong>{ev.action}</strong>
-                  </td>
-                  <td className="muted">{ev.actor_type}</td>
-                  <td className="muted">{project.title}</td>
-                  <td className="muted">{new Date(ev.created_at).toLocaleString()}</td>
-                  <td>
-                    <button className="btn btn-sm" onClick={() => setSelected(ev)}>
-                      Inspect
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+      {/* Render-style Monospace Log Console */}
+      <div
+        className="card"
+        style={{
+          padding: 0,
+          background: "var(--code-bg)",
+          overflow: "hidden",
+        }}
+      >
+        <div
+          className="row"
+          style={{
+            justifyContent: "space-between",
+            padding: "10px 16px",
+            borderBottom: "1px solid var(--border)",
+            fontSize: "0.75rem",
+            color: "var(--muted)",
+          }}
+        >
+          <span>
+            stream://{project.title.toLowerCase().replace(/\s+/g, "-")}/audit-events
+          </span>
+          <span>{filtered.length} event(s)</span>
+        </div>
+
+        <div
+          style={{
+            maxHeight: 520,
+            overflowY: "auto",
+            fontFamily: '"Geist Mono", ui-monospace, monospace',
+            fontSize: "0.79rem",
+          }}
+        >
+          {filtered.length === 0 ? (
+            <div className="muted" style={{ padding: 28, textAlign: "center" }}>
+              No log entries match your filter.
+            </div>
+          ) : (
+            filtered.map((ev) => {
+              const lvl = getLevelMeta(ev);
+              const ts = new Date(ev.created_at).toLocaleTimeString([], {
+                hour12: false,
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+              });
+              const summary =
+                ev.after_state && typeof ev.after_state === "object"
+                  ? String(
+                      ev.after_state.repo ??
+                        ev.after_state.title ??
+                        ev.after_state.code ??
+                        ev.after_state.module_name ??
+                        ev.entity_id.slice(0, 8)
+                    )
+                  : ev.entity_id.slice(0, 8);
+
+              return (
+                <button
+                  key={ev.id}
+                  type="button"
+                  onClick={() => setSelected(ev)}
+                  style={{
+                    width: "100%",
+                    textAlign: "left",
+                    border: "none",
+                    borderBottom: "1px solid var(--border)",
+                    background: "transparent",
+                    padding: "9px 16px",
+                    display: "grid",
+                    gridTemplateColumns: "82px 58px 135px 1fr",
+                    gap: 12,
+                    alignItems: "center",
+                    cursor: "pointer",
+                  }}
+                >
+                  <span style={{ color: "var(--muted)" }}>{ts}</span>
+                  <span style={{ color: lvl.color, fontWeight: 600 }}>[{lvl.label}]</span>
+                  <span style={{ color: "var(--text-secondary)" }}>{ev.entity_type}</span>
+                  <span style={{ color: "var(--text)", wordBreak: "break-word" }}>
+                    <strong>{ev.action}</strong>{" "}
+                    <span style={{ color: "var(--muted)" }}>— {summary}</span>
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
       </div>
 
       {selected && (
         <div className="drawer-backdrop" onClick={() => setSelected(null)}>
           <div className="drawer-panel stack" onClick={(e) => e.stopPropagation()}>
             <div className="row" style={{ justifyContent: "space-between" }}>
-              <h3 style={{ margin: 0 }}>Audit Event Details</h3>
+              <h3 style={{ margin: 0 }}>Log Event Inspector</h3>
               <button
                 className="btn btn-ghost btn-sm"
                 onClick={() => setSelected(null)}
@@ -140,6 +240,7 @@ export function AuditLogsView({ project, auditEvents }: AuditLogsViewProps) {
                 <span className="badge">{selected.entity_type}</span>{" "}
                 <strong>{selected.action}</strong>
               </div>
+              <div className="muted">Actor: {selected.actor_type}</div>
               <div className="muted">Entity ID: {selected.entity_id}</div>
               <div className="muted">
                 Recorded: {new Date(selected.created_at).toLocaleString()}

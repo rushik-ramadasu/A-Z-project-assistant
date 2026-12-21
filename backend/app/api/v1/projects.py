@@ -1,15 +1,53 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.user import User
 from app.schemas.project import ProjectCreate, ProjectRead, ProjectUpdate
-from app.services import project_service
+from app.services import github_sdlc_service, project_service
 
 router = APIRouter(prefix="/projects", tags=["projects"])
+
+
+class ProjectFromGitHubRequest(BaseModel):
+    repo_url: str = Field(min_length=3, max_length=500)
+    github_token: str | None = None
+    auto_import_proposals: bool = True
+
+
+@router.post("/from-github", response_model=ProjectRead, status_code=status.HTTP_201_CREATED)
+def create_project_from_github(
+    payload: ProjectFromGitHubRequest,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> ProjectRead:
+    """One-click project creation directly from a GitHub repository URL."""
+    owner, repo_name = github_sdlc_service.parse_github_repo(payload.repo_url)
+    project = project_service.create_project(
+        db,
+        current_user,
+        ProjectCreate(
+            title=repo_name,
+            domain="software",
+            description=f"Imported directly from https://github.com/{owner}/{repo_name}",
+        ),
+    )
+    github_sdlc_service.link_repository(db, project, current_user, payload.repo_url)
+    db.refresh(project)
+    github_sdlc_service.sync_repository(db, project, github_token=payload.github_token)
+    if payload.auto_import_proposals:
+        try:
+            github_sdlc_service.import_repo_context_proposals(
+                db, project, current_user, github_token=payload.github_token
+            )
+        except Exception:
+            pass
+    db.refresh(project)
+    return ProjectRead.model_validate(project)
 
 
 @router.post("", response_model=ProjectRead, status_code=status.HTTP_201_CREATED)

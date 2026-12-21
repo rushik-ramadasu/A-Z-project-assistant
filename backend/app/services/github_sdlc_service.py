@@ -437,6 +437,24 @@ def sync_repository(
 
     _recompute_drift_alerts(db, project, repo)
 
+    record_audit_event(
+        db,
+        project_id=project.id,
+        actor_user_id=project.owner_id,
+        actor_type=ActorType.SYSTEM,
+        entity_type="github_sync",
+        entity_id=repo.id,
+        action="github_sync_rate_limited" if rate_limited else "github_sync_completed",
+        after_state={
+            "repo": f"{repo.owner}/{repo.repo_name}",
+            "commits": len(commits_raw),
+            "prs": len(prs_raw),
+            "issues": len(issues_raw),
+            "ci_runs": len(ci_runs_raw),
+            "sync_status": repo.sync_status,
+        },
+    )
+
     db.commit()
     db.refresh(repo)
     return repo

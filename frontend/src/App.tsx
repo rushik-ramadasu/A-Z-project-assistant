@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { api, getStoredToken, setStoredToken } from "./api/client";
 import { AuditLogsView } from "./components/AuditLogsView";
+import { CommandPalette } from "./components/CommandPalette";
 import { DashboardView } from "./components/DashboardView";
 import { GuidanceChatView } from "./components/GuidanceChatView";
 import { LandingPage } from "./components/LandingPage";
@@ -58,6 +59,18 @@ export default function App() {
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const [context, setContext] = useState<ProjectContextSnapshot | null>(null);
   const [proposals, setProposals] = useState<Proposal[]>([]);
@@ -307,6 +320,13 @@ export default function App() {
             )}
           </div>
           <div className="row">
+            <button
+              className="btn btn-sm"
+              onClick={() => setPaletteOpen(true)}
+              title="Quick Switcher (Ctrl+K)"
+            >
+              Quick Jump <span className="badge" style={{ padding: "1px 6px" }}>Ctrl+K</span>
+            </button>
             <span className="badge">Proposal-Gated Governance</span>
           </div>
         </header>
@@ -385,11 +405,30 @@ export default function App() {
               />
             )}
             {tab === "audit" && (
-              <AuditLogsView project={activeProject} auditEvents={auditEvents} />
+              <AuditLogsView
+                project={activeProject}
+                auditEvents={auditEvents}
+                onRefresh={refreshProjectData}
+              />
             )}
           </>
         )}
       </main>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        projects={projects}
+        tabs={navItems.map((i) => ({ key: i.key, label: i.label }))}
+        onSelectProject={(id) => {
+          setActiveProjectId(id);
+          setTab("overview");
+        }}
+        onSelectTab={(key) => {
+          setTab(key as TabKey);
+          setError(null);
+        }}
+      />
 
       <ToastList
         toasts={toasts}

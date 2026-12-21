@@ -1,3 +1,9 @@
+databases:
+  - name: az-assistant-db
+    databaseName: az_assistant
+    user: az_user
+    plan: free
+
 services:
   - type: web
     name: az-project-assistant
@@ -11,4 +17,6 @@ services:
       - key: JWT_SECRET_KEY
         generateValue: true
       - key: DATABASE_URL
-        value: sqlite:///./az_assistant.db
+        fromDatabase:
+          name: az-assistant-db
+          property: connectionString

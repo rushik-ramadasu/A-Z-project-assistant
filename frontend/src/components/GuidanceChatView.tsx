@@ -102,8 +102,26 @@ export function GuidanceChatView({
   ]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [history, setHistory] = useState<
+    Array<{
+      id: string;
+      module_id: number;
+      module_name: string;
+      provider: string;
+      prompt_preview: string;
+      latency_ms: number;
+      created_at: string;
+    }>
+  >([]);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  const loadHistory = () => {
+    api
+      .getGuidanceHistory(projectId)
+      .then((res) => setHistory(res.items))
+      .catch(() => setHistory([]));
+  };
 
   useEffect(() => {
     setMessages([
@@ -118,6 +136,7 @@ export function GuidanceChatView({
       },
     ]);
     setError(null);
+    loadHistory();
   }, [projectId]);
 
   useEffect(() => {
@@ -150,6 +169,7 @@ export function GuidanceChatView({
     try {
       const res = await api.queryGuidance(projectId, userText, modId, true);
       await onRefresh();
+      loadHistory();
 
       setMessages((prev) => [
         ...prev,
@@ -356,6 +376,31 @@ export function GuidanceChatView({
                   >
                     <X size={14} /> Reject
                   </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+        <div className="card stack">
+          <h3 className="card-title" style={{ margin: 0 }}>
+            AI Interaction Tracking ({history.length})
+          </h3>
+          {history.length === 0 ? (
+            <div className="muted">No AI guidance queries logged for this project yet.</div>
+          ) : (
+            history.slice(0, 6).map((h) => (
+              <div key={h.id} className="kanban-item row" style={{ justifyContent: "space-between" }}>
+                <div style={{ minWidth: 0 }}>
+                  <div className="row" style={{ gap: 6 }}>
+                    <span className="badge violet">{h.provider}</span>
+                    <span className="badge">M{h.module_id}</span>
+                    <strong style={{ fontSize: "0.84rem" }}>
+                      {h.prompt_preview.slice(0, 70)}
+                    </strong>
+                  </div>
+                  <div className="muted" style={{ fontSize: "0.74rem", marginTop: 2 }}>
+                    {h.module_name} • {h.latency_ms}ms • {new Date(h.created_at).toLocaleString()}
+                  </div>
                 </div>
               </div>
             ))
