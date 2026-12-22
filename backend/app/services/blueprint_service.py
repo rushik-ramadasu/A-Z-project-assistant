@@ -1,4 +1,5 @@
 import base64
+from functools import lru_cache
 import json
 import re
 from typing import Any
@@ -30,9 +31,13 @@ def _sanitize_label(text: str, max_len: int = 44) -> str:
     return (clean[:max_len] + "...") if len(clean) > max_len else clean
 
 
+def _has_any_keyword(text: str, keywords: tuple[str, ...]) -> bool:
+    return any(re.search(rf"\b{re.escape(k)}\b", text) for k in keywords)
+
+
 def _detect_domain(idea: str) -> dict[str, Any]:
     lowered = idea.lower()
-    if any(k in lowered for k in ("ecommerce", "e-commerce", "shop", "store", "marketplace", "cart", "product")):
+    if _has_any_keyword(lowered, ("ecommerce", "e-commerce", "shop", "store", "marketplace", "cart", "checkout")):
         return {
             "key": "ecommerce",
             "label": "E-Commerce Platform",
@@ -40,11 +45,13 @@ def _detect_domain(idea: str) -> dict[str, Any]:
             "backend": "FastAPI (Python) or Node/Express",
             "frontend": "React + TypeScript + Vite",
             "database": "PostgreSQL (ACID orders & inventory)",
-            "extra_service": "Stripe / Razorpay Payment Gateway + Redis Cache",
+            "extra_service": "Payment Gateway + Redis Cache",
             "skills": [("React & TypeScript", 2, 4), ("FastAPI REST Design", 2, 4), ("PostgreSQL Transactions", 1, 4), ("Payment Security", 1, 3)],
             "domain_req": "Product catalog, shopping cart, and checkout order flow",
+            "seq_action": "Add item to cart & checkout",
+            "seq_service": "Order & Payment Service",
         }
-    if any(k in lowered for k in ("health", "hospital", "doctor", "patient", "clinic", "medical", "appointment")):
+    if _has_any_keyword(lowered, ("health", "hospital", "doctor", "patient", "clinic", "medical", "appointment", "prescription")):
         return {
             "key": "healthcare",
             "label": "Healthcare Management System",
@@ -52,11 +59,41 @@ def _detect_domain(idea: str) -> dict[str, Any]:
             "backend": "FastAPI (Python) with strict RBAC",
             "frontend": "React + TypeScript (accessible UI)",
             "database": "PostgreSQL (encrypted PII & audit logs)",
-            "extra_service": "Email/SMS Reminder Worker + Role-Based Auth",
-            "skills": [("FastAPI RBAC Security", 2, 4), ("PostgreSQL Schema Design", 2, 4), ("HIPAA/Privacy Basics", 1, 3), ("React Forms & A11y", 2, 4)],
+            "extra_service": "Email/SMS Reminder Worker + RBAC",
+            "skills": [("FastAPI RBAC Security", 2, 4), ("PostgreSQL Schema Design", 2, 4), ("Privacy & Compliance", 1, 3), ("React Forms & A11y", 2, 4)],
             "domain_req": "Appointment booking, patient records, and role-gated access",
+            "seq_action": "Book doctor appointment",
+            "seq_service": "Appointment & EHR Service",
         }
-    if any(k in lowered for k in ("ai", "ml", "rag", "chatbot", "llm", "assistant", "predict", "nlp", "recommendation", "intent")):
+    if _has_any_keyword(lowered, ("finance", "fintech", "expense", "budget", "bank", "invoice", "wallet", "stock")):
+        return {
+            "key": "fintech",
+            "label": "FinTech / Expense Analytics App",
+            "entities": ("User", "Account", "Transaction", "Budget", "Alert"),
+            "backend": "FastAPI (Python) with Decimal precision",
+            "frontend": "React + TypeScript (charts & reports)",
+            "database": "PostgreSQL (double-entry ledger)",
+            "extra_service": "CSV/PDF Exporter + Alert Scheduler",
+            "skills": [("PostgreSQL Ledger Design", 1, 4), ("FastAPI Security", 2, 4), ("Data Visualization", 2, 4), ("Automated Testing", 2, 4)],
+            "domain_req": "Account tracking, categorized transactions, and budget alerts",
+            "seq_action": "Record transaction & check budget",
+            "seq_service": "Ledger & Budget Service",
+        }
+    if _has_any_keyword(lowered, ("food", "delivery", "restaurant", "courier", "logistics", "tracking", "driver")):
+        return {
+            "key": "delivery",
+            "label": "Delivery & Logistics Platform",
+            "entities": ("Customer", "Vendor", "Order", "Courier", "Shipment"),
+            "backend": "FastAPI + WebSockets",
+            "frontend": "React + TypeScript (live tracking UI)",
+            "database": "PostgreSQL + PostGIS",
+            "extra_service": "Maps/Routing API + Push Notifications",
+            "skills": [("REST & WebSockets", 2, 4), ("PostgreSQL Geospatial", 1, 3), ("Order State Machines", 2, 4), ("React Real-Time UI", 2, 4)],
+            "domain_req": "Order dispatch, courier assignment, and live delivery status",
+            "seq_action": "Place order & track courier",
+            "seq_service": "Dispatch & Tracking Service",
+        }
+    if _has_any_keyword(lowered, ("ai", "ml", "rag", "chatbot", "llm", "assistant", "prediction", "predict", "nlp", "recommendation", "intent", "churn")):
         return {
             "key": "ai_ml",
             "label": "AI / ML Powered Application",
@@ -64,11 +101,13 @@ def _detect_domain(idea: str) -> dict[str, Any]:
             "backend": "Python + FastAPI (async inference API)",
             "frontend": "React + TypeScript (interactive dashboard)",
             "database": "PostgreSQL + pgvector (records & embeddings)",
-            "extra_service": "LLM / ML Inference Pipeline + Evaluation Harness",
+            "extra_service": "LLM / ML Inference Pipeline",
             "skills": [("Python & FastAPI", 2, 4), ("ML / Prompt Engineering", 2, 4), ("Vector Retrieval (pgvector)", 1, 4), ("Model Evaluation Metrics", 1, 3)],
             "domain_req": "AI/ML inference endpoint with input validation and feedback logging",
+            "seq_action": "Submit data for prediction",
+            "seq_service": "ML / AI Inference Service",
         }
-    if any(k in lowered for k in ("chat", "social", "message", "community", "forum", "feed")):
+    if _has_any_keyword(lowered, ("chat", "social", "message", "messaging", "community", "forum", "feed", "channel")):
         return {
             "key": "social",
             "label": "Social / Real-Time Messaging App",
@@ -76,11 +115,13 @@ def _detect_domain(idea: str) -> dict[str, Any]:
             "backend": "FastAPI + WebSockets",
             "frontend": "React + TypeScript (real-time UI)",
             "database": "PostgreSQL + Redis Pub/Sub",
-            "extra_service": "Object Storage (media) + Content Moderation",
+            "extra_service": "Media Storage + Moderation Queue",
             "skills": [("WebSockets & Async IO", 1, 4), ("React State Management", 2, 4), ("PostgreSQL Indexing", 2, 4), ("Auth & Rate Limiting", 1, 3)],
             "domain_req": "Real-time messaging, thread history, and notification delivery",
+            "seq_action": "Send message to channel",
+            "seq_service": "WebSocket Messaging Service",
         }
-    if any(k in lowered for k in ("edu", "lms", "course", "student", "quiz", "exam", "learning")):
+    if _has_any_keyword(lowered, ("edu", "edtech", "lms", "course", "student", "quiz", "exam", "learning")):
         return {
             "key": "edtech",
             "label": "EdTech / Learning Platform",
@@ -88,9 +129,11 @@ def _detect_domain(idea: str) -> dict[str, Any]:
             "backend": "FastAPI (Python)",
             "frontend": "React + TypeScript",
             "database": "PostgreSQL",
-            "extra_service": "Video/Document Storage + Progress Analytics Engine",
+            "extra_service": "Content Storage + Analytics Engine",
             "skills": [("React Component Design", 2, 4), ("FastAPI CRUD & Auth", 2, 4), ("SQL Analytics Queries", 1, 3), ("Automated Testing", 1, 3)],
             "domain_req": "Course enrollment, lesson progress tracking, and quiz evaluation",
+            "seq_action": "Submit quiz & update progress",
+            "seq_service": "Course & Grading Service",
         }
     return {
         "key": "saas",
@@ -99,28 +142,32 @@ def _detect_domain(idea: str) -> dict[str, Any]:
         "backend": "FastAPI (Python) + SQLAlchemy 2.0",
         "frontend": "React + TypeScript + Vite",
         "database": "PostgreSQL (with Alembic migrations)",
-        "extra_service": "CI/CD (GitHub Actions) + Docker Deployment",
+        "extra_service": "GitHub Actions CI + Docker",
         "skills": [("React & TypeScript", 2, 4), ("FastAPI & Pydantic", 2, 4), ("PostgreSQL & Alembic", 1, 4), ("Docker & Deployment", 1, 3)],
         "domain_req": "Core workspace workflows with search, filtering, and CRUD",
+        "seq_action": "Create & update workspace item",
+        "seq_service": "Core Domain Service",
     }
 
 
 def _build_diagrams(project_title: str, domain: dict[str, Any], short_idea: str) -> dict[str, str]:
-    safe_title = _sanitize_label(project_title or short_idea, 32)
+    safe_title = _sanitize_label(domain["label"], 32)
     e1, e2, e3, e4, e5 = domain["entities"]
     extra = _sanitize_label(domain["extra_service"], 36)
+    seq_svc = _sanitize_label(domain.get("seq_service", "Domain Service"), 28)
+    seq_action = _sanitize_label(domain.get("seq_action", "Execute core workflow"), 34)
 
     architecture = "\n".join(
         [
             "flowchart LR",
-            f'    U["User / Client"] --> FE["Frontend: React + TS"]',
-            f'    FE --> API["Backend API: FastAPI"]',
-            f'    API --> AUTH["Auth & RBAC Layer"]',
-            f'    API --> SVC["Domain Services: {safe_title}"]',
-            f'    SVC --> DB[("PostgreSQL Database")]',
+            '    U["User / Client"] --> FE["Frontend: React + TS"]',
+            '    FE --> API["Backend API: FastAPI"]',
+            '    API --> AUTH["Auth & RBAC Layer"]',
+            f'    API --> SVC["{seq_svc}"]',
+            '    SVC --> DB[("PostgreSQL Database")]',
             f'    SVC --> EXT["{extra}"]',
-            f'    EXT -.-> LOG["Audit & Monitoring"]',
-            f'    API -.-> LOG',
+            '    EXT -.-> LOG["Audit & Monitoring"]',
+            "    API -.-> LOG",
         ]
     )
 
@@ -172,9 +219,9 @@ def _build_diagrams(project_title: str, domain: dict[str, Any], short_idea: str)
             "    participant UI as React Frontend",
             "    participant API as FastAPI Backend",
             "    participant DB as PostgreSQL",
-            f"    User->>UI: Interact with {safe_title}",
+            f"    User->>UI: {seq_action}",
             "    UI->>API: HTTPS Request + Bearer JWT",
-            "    API->>API: Validate schema & RBAC permission",
+            f"    API->>API: Validate schema & call {seq_svc}",
             "    API->>DB: Query / Transactional Commit",
             "    DB-->>API: Persisted Record",
             "    API-->>UI: Typed JSON Response",
@@ -246,6 +293,7 @@ def _build_diagrams(project_title: str, domain: dict[str, Any], short_idea: str)
     }
 
 
+@lru_cache(maxsize=64)
 def render_diagram_via_public_api(code: str) -> dict[str, str]:
     """Fetch rendered SVG from public diagram APIs (Kroki.io, then mermaid.ink)."""
     # 1. Kroki.io (POST raw Mermaid text -> SVG)

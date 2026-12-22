@@ -1289,3 +1289,8 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
     padding: 18px;
   }
 }
+
+.mermaid-svg-wrap svg {
+  max-width: 100%;
+  height: auto;
+}

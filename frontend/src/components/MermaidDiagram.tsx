@@ -108,6 +108,7 @@ export function MermaidDiagram({ projectId, title, code, theme }: MermaidDiagram
 
       {svg ? (
         <div
+          className="mermaid-svg-wrap"
           style={{
             overflowX: "auto",
             background: "#ffffff",
