@@ -1,3 +1,4 @@
+import base64
 import json
 import re
 from typing import Any
@@ -181,12 +182,99 @@ def _build_diagrams(project_title: str, domain: dict[str, Any], short_idea: str)
         ]
     )
 
+    class_diagram = "\n".join(
+        [
+            "classDiagram",
+            f"    class {e1} {{",
+            "        +String id",
+            "        +String email",
+            "        +String role",
+            "        +login()",
+            "    }",
+            f"    class {e2} {{",
+            "        +String id",
+            "        +String title",
+            "        +String status",
+            "        +updateStatus()",
+            "    }",
+            f"    class {e3} {{",
+            "        +String id",
+            "        +String summary",
+            "        +validate()",
+            "    }",
+            f"    class {e4} {{",
+            "        +String id",
+            "        +DateTime createdAt",
+            "        +export()",
+            "    }",
+            f'    {e1} "1" --> "*" {e2} : manages',
+            f'    {e2} "1" --> "*" {e3} : contains',
+            f'    {e3} "1" --> "*" {e4} : produces',
+        ]
+    )
+
+    use_case = "\n".join(
+        [
+            "flowchart LR",
+            '    ActorUser(["Primary User"])',
+            '    ActorAdmin(["Owner / Admin"])',
+            '    subgraph SYS["' + safe_title + ' Use Cases"]',
+            '        UC1(["Register & Sign In"])',
+            '        UC2(["' + _sanitize_label(domain["domain_req"], 34) + '"])',
+            '        UC3(["Search & Filter Records"])',
+            '        UC4(["Review Status & Progress"])',
+            '        UC5(["Manage Team Permissions"])',
+            '        UC6(["Inspect Audit Logs"])',
+            "    end",
+            "    ActorUser --> UC1",
+            "    ActorUser --> UC2",
+            "    ActorUser --> UC3",
+            "    ActorUser --> UC4",
+            "    ActorAdmin --> UC5",
+            "    ActorAdmin --> UC6",
+            "    ActorAdmin --> UC4",
+        ]
+    )
+
     return {
         "architecture": architecture,
+        "class_diagram": class_diagram,
+        "use_case": use_case,
         "er_diagram": er,
-        "lifecycle": lifecycle,
         "sequence": sequence,
+        "lifecycle": lifecycle,
     }
+
+
+def render_diagram_via_public_api(code: str) -> dict[str, str]:
+    """Fetch rendered SVG from public diagram APIs (Kroki.io, then mermaid.ink)."""
+    # 1. Kroki.io (POST raw Mermaid text -> SVG)
+    try:
+        resp = httpx.post(
+            "https://kroki.io/mermaid/svg",
+            content=code.encode("utf-8"),
+            headers={"Content-Type": "text/plain", "User-Agent": "A-Z-Project-Assistant/1.0"},
+            timeout=12.0,
+        )
+        if resp.status_code == 200 and "<svg" in resp.text:
+            return {"svg": resp.text, "source": "kroki.io"}
+    except Exception:
+        pass
+
+    # 2. mermaid.ink (GET base64url encoded Mermaid -> SVG)
+    try:
+        encoded = base64.urlsafe_b64encode(code.encode("utf-8")).decode("ascii")
+        resp = httpx.get(
+            f"https://mermaid.ink/svg/{encoded}",
+            headers={"User-Agent": "A-Z-Project-Assistant/1.0"},
+            timeout=12.0,
+        )
+        if resp.status_code == 200 and "<svg" in resp.text:
+            return {"svg": resp.text, "source": "mermaid.ink"}
+    except Exception:
+        pass
+
+    return {"svg": "", "source": "fallback_local"}
 
 
 def _build_deterministic_blueprint(

@@ -24,6 +24,22 @@ class BlueprintApplyRequest(BaseModel):
     blueprint: dict
 
 
+class RenderDiagramRequest(BaseModel):
+    code: str = Field(min_length=5, max_length=20000)
+
+
+@router.post("/render-diagram")
+def render_diagram(
+    project_id: str,
+    payload: RenderDiagramRequest,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> dict:
+    """Render a Mermaid/UML diagram via public API (Kroki.io / mermaid.ink)."""
+    get_accessible_project(db, project_id, current_user)
+    return blueprint_service.render_diagram_via_public_api(payload.code)
+
+
 @router.post("/generate")
 def generate_blueprint(
     project_id: str,

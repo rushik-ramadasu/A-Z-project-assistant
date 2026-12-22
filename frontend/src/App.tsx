@@ -353,10 +353,10 @@ export default function App() {
               setActiveProjectId(id);
               setTab("overview");
             }}
-            onProjectCreated={(created) => {
+            onProjectCreated={(created, openTab) => {
               setProjects((prev) => [created, ...prev]);
               setActiveProjectId(created.id);
-              setTab("overview");
+              setTab(openTab ?? "overview");
             }}
             onProjectsChanged={loadProjects}
             onNotify={notify}

@@ -295,6 +295,15 @@ export const api = {
       body: JSON.stringify({ blueprint }),
     });
   },
+  renderBlueprintDiagram(
+    projectId: string,
+    code: string
+  ): Promise<{ svg: string; source: string }> {
+    return request(`/api/v1/projects/${projectId}/blueprint/render-diagram`, {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    });
+  },
   getPlanningSummary(projectId: string): Promise<PlanningSummary> {
     return request<PlanningSummary>(`/api/v1/projects/${projectId}/planning/summary`);
   },

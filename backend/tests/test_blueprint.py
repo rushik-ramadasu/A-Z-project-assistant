@@ -40,9 +40,29 @@ def test_idea_blueprint_generation_and_stage_proposals(client: TestClient, monke
     assert len(bp["decisions"]) >= 3
     assert len(bp["tasks"]) >= 6
     assert "flowchart LR" in bp["diagrams"]["architecture"]
+    assert "classDiagram" in bp["diagrams"]["class_diagram"]
+    assert "Use Cases" in bp["diagrams"]["use_case"]
     assert "erDiagram" in bp["diagrams"]["er_diagram"]
     assert "flowchart TD" in bp["diagrams"]["lifecycle"]
     assert "sequenceDiagram" in bp["diagrams"]["sequence"]
+
+    # Render diagram via public API (mocked Kroki.io response)
+    class _FakeSvgResp:
+        status_code = 200
+        text = "<svg><text>ok</text></svg>"
+
+    monkeypatch.setattr(
+        "app.services.blueprint_service.httpx.post",
+        lambda *args, **kwargs: _FakeSvgResp(),
+    )
+    rendered = client.post(
+        f"/api/v1/projects/{project_id}/blueprint/render-diagram",
+        headers=headers,
+        json={"code": bp["diagrams"]["class_diagram"]},
+    )
+    assert rendered.status_code == 200
+    assert rendered.json()["source"] == "kroki.io"
+    assert "<svg>" in rendered.json()["svg"]
 
     # Stage all as proposals (human-in-the-loop)
     applied = client.post(

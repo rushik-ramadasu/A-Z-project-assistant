@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Calendar, FolderKanban, GitBranch, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { Calendar, FolderKanban, GitBranch, Pencil, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
 import { api } from "../api/client";
 import type { Project, ProjectContextSnapshot } from "../types/models";
 
@@ -8,7 +8,7 @@ interface ProjectsViewProps {
   activeProjectId: string;
   activeContext: ProjectContextSnapshot | null;
   onSelectProject: (projectId: string) => void;
-  onProjectCreated: (project: Project) => void;
+  onProjectCreated: (project: Project, openTab?: "overview" | "blueprint") => void;
   onProjectsChanged: () => Promise<void>;
   onNotify: (type: "success" | "error", msg: string) => void;
 }
@@ -55,6 +55,9 @@ export function ProjectsView({
   const [ghToken, setGhToken] = useState("");
   const [importingGh, setImportingGh] = useState(false);
 
+  const [quickIdea, setQuickIdea] = useState("");
+  const [creatingFromIdea, setCreatingFromIdea] = useState(false);
+
   const [createRepoToo, setCreateRepoToo] = useState(false);
   const [newRepoName, setNewRepoName] = useState("");
   const [newRepoPrivate, setNewRepoPrivate] = useState(false);
@@ -76,6 +79,27 @@ export function ProjectsView({
           : new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
       );
   }, [projects, query, statusFilter, sortBy]);
+
+  async function handleStartFromIdea(e: React.FormEvent) {
+    e.preventDefault();
+    if (!quickIdea.trim()) return;
+    setCreatingFromIdea(true);
+    try {
+      const derivedTitle = quickIdea.trim().split(/[.!?\n]/)[0].slice(0, 60);
+      const created = await api.createProject({
+        title: derivedTitle.length >= 2 ? derivedTitle : "New Project",
+        domain: "software",
+        description: quickIdea.trim(),
+      });
+      setQuickIdea("");
+      onProjectCreated(created, "blueprint");
+      onNotify("success", "Project created! Click Generate Full Context for all 6 UML diagrams.");
+    } catch (err) {
+      onNotify("error", err instanceof Error ? err.message : "Failed to start project from idea");
+    } finally {
+      setCreatingFromIdea(false);
+    }
+  }
 
   async function handleImportFromGitHub(e: React.FormEvent) {
     e.preventDefault();
@@ -196,36 +220,57 @@ export function ProjectsView({
         </button>
       </div>
 
-      {/* Direct GitHub Link Import */}
-      <form onSubmit={handleImportFromGitHub} className="card stack" style={{ gap: 10 }}>
-        <div className="row" style={{ justifyContent: "space-between" }}>
-          <strong style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.94rem" }}>
-            <GitBranch size={17} color="var(--accent-2)" /> Import Project Directly from GitHub
-          </strong>
-          <span className="badge violet">1-Click Create + Sync + Proposals</span>
-        </div>
-        <div className="row">
+      {/* Equal Side-by-Side: Start from Idea | Import from GitHub */}
+      <div className="grid-2">
+        <form onSubmit={handleStartFromIdea} className="card stack" style={{ gap: 10 }}>
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <strong style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.94rem" }}>
+              <Sparkles size={17} color="var(--accent)" /> Start from Your Project Idea
+            </strong>
+            <span className="badge violet">6 UML Diagrams + Context</span>
+          </div>
+          <textarea
+            className="textarea"
+            rows={2}
+            placeholder="Describe your idea (e.g. Healthcare appointment & prescription app with doctor/patient roles)..."
+            value={quickIdea}
+            onChange={(e) => setQuickIdea(e.target.value)}
+            required
+          />
+          <button className="btn btn-primary" type="submit" disabled={creatingFromIdea}>
+            <Sparkles size={15} /> {creatingFromIdea ? "Creating..." : "Create & Open Idea Blueprint"}
+          </button>
+        </form>
+
+        <form onSubmit={handleImportFromGitHub} className="card stack" style={{ gap: 10 }}>
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <strong style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "0.94rem" }}>
+              <GitBranch size={17} color="var(--accent-2)" /> Import from GitHub Repository
+            </strong>
+            <span className="badge">1-Click Create + Sync</span>
+          </div>
           <input
             className="input"
-            style={{ flex: 2, minWidth: 230 }}
             placeholder="https://github.com/owner/repo  or  owner/repo"
             value={ghUrl}
             onChange={(e) => setGhUrl(e.target.value)}
             required
           />
-          <input
-            className="input"
-            style={{ flex: 1, minWidth: 180 }}
-            type="password"
-            placeholder="Optional GitHub PAT (private / higher limits)"
-            value={ghToken}
-            onChange={(e) => setGhToken(e.target.value)}
-          />
-          <button className="btn btn-primary" type="submit" disabled={importingGh}>
-            <GitBranch size={15} /> {importingGh ? "Importing..." : "Import Repo"}
-          </button>
-        </div>
-      </form>
+          <div className="row">
+            <input
+              className="input"
+              style={{ flex: 1 }}
+              type="password"
+              placeholder="Optional GitHub PAT"
+              value={ghToken}
+              onChange={(e) => setGhToken(e.target.value)}
+            />
+            <button className="btn" type="submit" disabled={importingGh}>
+              <GitBranch size={15} /> {importingGh ? "Importing..." : "Import Repo"}
+            </button>
+          </div>
+        </form>
+      </div>
 
       <div className="card row" style={{ padding: 14 }}>
         <div style={{ position: "relative", flex: 1, minWidth: 200 }}>

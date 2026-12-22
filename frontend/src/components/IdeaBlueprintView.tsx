@@ -18,9 +18,11 @@ interface BlueprintData {
   risks: Array<{ risk: string; mitigation: string }>;
   diagrams: {
     architecture: string;
+    class_diagram: string;
+    use_case: string;
     er_diagram: string;
-    lifecycle: string;
     sequence: string;
+    lifecycle: string;
   };
 }
 
@@ -53,7 +55,7 @@ export function IdeaBlueprintView({
   const [applying, setApplying] = useState(false);
   const [blueprint, setBlueprint] = useState<BlueprintData | null>(null);
   const [activeDiagram, setActiveDiagram] = useState<
-    "architecture" | "er_diagram" | "lifecycle" | "sequence"
+    "architecture" | "class_diagram" | "use_case" | "er_diagram" | "sequence" | "lifecycle"
   >("architecture");
 
   async function handleGenerate(e: React.FormEvent) {
@@ -68,7 +70,7 @@ export function IdeaBlueprintView({
         stage_proposals: false,
       });
       setBlueprint(res.blueprint as BlueprintData);
-      onNotify("success", "Full project blueprint & 4 diagrams generated!");
+      onNotify("success", "Full project blueprint & 6 UML diagrams generated!");
     } catch (err) {
       onNotify("error", err instanceof Error ? err.message : "Blueprint generation failed");
     } finally {
@@ -93,9 +95,11 @@ export function IdeaBlueprintView({
 
   const diagramTabs = [
     { key: "architecture", label: "System Architecture" },
+    { key: "class_diagram", label: "UML Class Diagram" },
+    { key: "use_case", label: "UML Use Case Diagram" },
     { key: "er_diagram", label: "ER Database Schema" },
-    { key: "lifecycle", label: "SDLC Lifecycle Flow" },
-    { key: "sequence", label: "Sequence Diagram" },
+    { key: "sequence", label: "UML Sequence Diagram" },
+    { key: "lifecycle", label: "SDLC Activity Flow" },
   ] as const;
 
   return (
@@ -193,6 +197,7 @@ export function IdeaBlueprintView({
               ))}
             </div>
             <MermaidDiagram
+              projectId={project.id}
               title={diagramTabs.find((d) => d.key === activeDiagram)!.label}
               code={blueprint.diagrams[activeDiagram]}
               theme={theme}
