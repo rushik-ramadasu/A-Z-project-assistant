@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from app.api.v1 import (
     audit,
     auth,
+    blueprint,
     context,
     github_sdlc,
     guidance,
@@ -24,3 +25,4 @@ api_router.include_router(guidance.router)
 api_router.include_router(planning.router)
 api_router.include_router(research.router)
 api_router.include_router(team.router)
+api_router.include_router(blueprint.router)

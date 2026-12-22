@@ -15,6 +15,7 @@ import {
   Moon,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Sun,
   Users,
   X,
@@ -24,6 +25,7 @@ import { AuditLogsView } from "./components/AuditLogsView";
 import { CommandPalette } from "./components/CommandPalette";
 import { DashboardView } from "./components/DashboardView";
 import { GuidanceChatView } from "./components/GuidanceChatView";
+import { IdeaBlueprintView } from "./components/IdeaBlueprintView";
 import { LandingPage } from "./components/LandingPage";
 import { LearningResearchView } from "./components/LearningResearchView";
 import { ProjectsView } from "./components/ProjectsView";
@@ -43,6 +45,7 @@ import type {
 
 type TabKey =
   | "overview"
+  | "blueprint"
   | "projects"
   | "guidance"
   | "tasks"
@@ -190,6 +193,7 @@ export default function App() {
 
   const navItems: Array<{ key: TabKey; label: string; icon: typeof LayoutDashboard; badge?: number }> = [
     { key: "overview", label: "Overview", icon: LayoutDashboard },
+    { key: "blueprint", label: "Idea Blueprint", icon: Sparkles },
     { key: "projects", label: "My Projects", icon: FolderKanban },
     { key: "guidance", label: "AI Assistant", icon: MessageSquare },
     { key: "tasks", label: "Task Board", icon: Kanban },
@@ -367,6 +371,15 @@ export default function App() {
                 proposals={proposals}
                 auditEvents={auditEvents}
                 onNavigate={setTab}
+              />
+            )}
+            {tab === "blueprint" && (
+              <IdeaBlueprintView
+                project={activeProject}
+                theme={theme}
+                onRefreshProject={refreshProjectData}
+                onNavigateProposals={() => setTab("proposals")}
+                onNotify={notify}
               />
             )}
             {tab === "guidance" && (

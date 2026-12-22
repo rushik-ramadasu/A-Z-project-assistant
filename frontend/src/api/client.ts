@@ -272,6 +272,29 @@ export const api = {
       method: "DELETE",
     });
   },
+  generateBlueprint(
+    projectId: string,
+    data: {
+      idea: string;
+      target_users?: string;
+      preferred_stack?: string;
+      stage_proposals?: boolean;
+    }
+  ): Promise<{ blueprint: unknown; staged_counts: Record<string, number> | null }> {
+    return request(`/api/v1/projects/${projectId}/blueprint/generate`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+  },
+  applyBlueprint(
+    projectId: string,
+    blueprint: unknown
+  ): Promise<{ staged_counts: Record<string, number>; total_staged: number; message: string }> {
+    return request(`/api/v1/projects/${projectId}/blueprint/apply`, {
+      method: "POST",
+      body: JSON.stringify({ blueprint }),
+    });
+  },
   getPlanningSummary(projectId: string): Promise<PlanningSummary> {
     return request<PlanningSummary>(`/api/v1/projects/${projectId}/planning/summary`);
   },
