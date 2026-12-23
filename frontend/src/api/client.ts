@@ -13,6 +13,12 @@ import type {
 
 const TOKEN_KEY = "az_assistant_token";
 
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
@@ -37,6 +43,17 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   const res = await fetch(path, { ...options, headers });
   if (!res.ok) {
+    if (
+      res.status === 401 &&
+      token &&
+      !path.startsWith("/api/v1/auth/login") &&
+      !path.startsWith("/api/v1/auth/register") &&
+      !path.startsWith("/api/v1/auth/forgot-password") &&
+      !path.startsWith("/api/v1/auth/reset-password")
+    ) {
+      setStoredToken(null);
+      unauthorizedHandler?.();
+    }
     let detail = `HTTP ${res.status}`;
     try {
       const body = await res.json();

@@ -20,7 +20,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { api, getStoredToken, setStoredToken } from "./api/client";
+import { api, getStoredToken, setStoredToken, setUnauthorizedHandler } from "./api/client";
 import { AuditLogsView } from "./components/AuditLogsView";
 import { CommandPalette } from "./components/CommandPalette";
 import { DashboardView } from "./components/DashboardView";
@@ -152,7 +152,7 @@ export default function App() {
     refreshProjectData();
   }, [refreshProjectData]);
 
-  function handleLogout() {
+  const handleLogout = useCallback(() => {
     setStoredToken(null);
     setUser(null);
     setProjects([]);
@@ -161,7 +161,15 @@ export default function App() {
     setProposals([]);
     setAuditEvents([]);
     setError(null);
-  }
+  }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      handleLogout();
+      notify("error", "Your session expired. Please sign in again.");
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [handleLogout, notify]);
 
   if (booting) {
     return (

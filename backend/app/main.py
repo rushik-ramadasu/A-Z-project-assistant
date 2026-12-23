@@ -42,6 +42,7 @@ def health_check() -> dict[str, str]:
 
 _FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if _FRONTEND_DIST.is_dir():
+    _FRONTEND_DIST_RESOLVED = _FRONTEND_DIST.resolve()
     _assets_dir = _FRONTEND_DIST / "assets"
     if _assets_dir.is_dir():
         app.mount("/assets", StaticFiles(directory=str(_assets_dir)), name="assets")
@@ -50,7 +51,10 @@ if _FRONTEND_DIST.is_dir():
     def serve_spa(full_path: str):
         if full_path.startswith("api/") or full_path in ("docs", "redoc", "openapi.json"):
             raise HTTPException(status_code=404, detail="Not found")
-        candidate = _FRONTEND_DIST / full_path
-        if full_path and candidate.is_file():
-            return FileResponse(candidate)
+        if full_path:
+            candidate = (_FRONTEND_DIST / full_path).resolve()
+            if not candidate.is_relative_to(_FRONTEND_DIST_RESOLVED):
+                raise HTTPException(status_code=404, detail="Not found")
+            if candidate.is_file():
+                return FileResponse(candidate)
         return FileResponse(_FRONTEND_DIST / "index.html")

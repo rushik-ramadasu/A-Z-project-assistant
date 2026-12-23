@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -38,7 +38,13 @@ def create_project_from_github(
     )
     github_sdlc_service.link_repository(db, project, current_user, payload.repo_url)
     db.refresh(project)
-    github_sdlc_service.sync_repository(db, project, github_token=payload.github_token)
+    try:
+        github_sdlc_service.sync_repository(db, project, github_token=payload.github_token)
+    except HTTPException as exc:
+        if exc.status_code in (status.HTTP_401_UNAUTHORIZED, status.HTTP_404_NOT_FOUND):
+            db.rollback()
+            project_service.delete_project(db, project)
+        raise
     if payload.auto_import_proposals:
         try:
             github_sdlc_service.import_repo_context_proposals(
