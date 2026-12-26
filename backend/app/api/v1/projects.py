@@ -39,7 +39,9 @@ def create_project_from_github(
     github_sdlc_service.link_repository(db, project, current_user, payload.repo_url)
     db.refresh(project)
     try:
-        github_sdlc_service.sync_repository(db, project, github_token=payload.github_token)
+        github_sdlc_service.sync_repository(
+            db, project, github_token=payload.github_token, actor_user_id=current_user.id
+        )
     except HTTPException as exc:
         if exc.status_code in (status.HTTP_401_UNAUTHORIZED, status.HTTP_404_NOT_FOUND):
             db.rollback()

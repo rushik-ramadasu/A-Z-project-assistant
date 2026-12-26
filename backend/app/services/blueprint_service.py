@@ -1,9 +1,11 @@
 import base64
-from functools import lru_cache
+from collections import OrderedDict
 import json
 import re
+from threading import Lock
 from typing import Any
 
+from fastapi import HTTPException, status
 import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -293,9 +295,31 @@ def _build_diagrams(project_title: str, domain: dict[str, Any], short_idea: str)
     }
 
 
-@lru_cache(maxsize=64)
+_SVG_CACHE_MAX = 64
+_svg_cache: OrderedDict[str, dict[str, str]] = OrderedDict()
+_svg_cache_lock = Lock()
+
+
+def _sanitize_svg(svg: str) -> str:
+    """Strip active script tags and inline event handlers from external diagram SVGs."""
+    cleaned = re.sub(r"<script\b[^>]*>.*?</script>", "", svg, flags=re.IGNORECASE | re.DOTALL)
+    cleaned = re.sub(r"<foreignObject\b[^>]*>.*?</foreignObject>", "", cleaned, flags=re.IGNORECASE | re.DOTALL)
+    cleaned = re.sub(r"\s+on[a-z]+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r'javascript\s*:', '', cleaned, flags=re.IGNORECASE)
+    return cleaned
+
+
 def render_diagram_via_public_api(code: str) -> dict[str, str]:
-    """Fetch rendered SVG from public diagram APIs (Kroki.io, then mermaid.ink)."""
+    """Fetch rendered SVG from public diagram APIs (Kroki.io, then mermaid.ink).
+
+    Caches only successful SVG responses so transient outages do not stick.
+    """
+    with _svg_cache_lock:
+        cached = _svg_cache.get(code)
+        if cached is not None:
+            _svg_cache.move_to_end(code)
+            return cached
+
     # 1. Kroki.io (POST raw Mermaid text -> SVG)
     try:
         resp = httpx.post(
@@ -305,7 +329,13 @@ def render_diagram_via_public_api(code: str) -> dict[str, str]:
             timeout=12.0,
         )
         if resp.status_code == 200 and "<svg" in resp.text:
-            return {"svg": resp.text, "source": "kroki.io"}
+            result = {"svg": _sanitize_svg(resp.text), "source": "kroki.io"}
+            with _svg_cache_lock:
+                _svg_cache[code] = result
+                _svg_cache.move_to_end(code)
+                while len(_svg_cache) > _SVG_CACHE_MAX:
+                    _svg_cache.popitem(last=False)
+            return result
     except Exception:
         pass
 
@@ -318,7 +348,13 @@ def render_diagram_via_public_api(code: str) -> dict[str, str]:
             timeout=12.0,
         )
         if resp.status_code == 200 and "<svg" in resp.text:
-            return {"svg": resp.text, "source": "mermaid.ink"}
+            result = {"svg": _sanitize_svg(resp.text), "source": "mermaid.ink"}
+            with _svg_cache_lock:
+                _svg_cache[code] = result
+                _svg_cache.move_to_end(code)
+                while len(_svg_cache) > _SVG_CACHE_MAX:
+                    _svg_cache.popitem(last=False)
+            return result
     except Exception:
         pass
 
@@ -489,13 +525,27 @@ def generate_project_blueprint(
     target_users: str = "",
     preferred_stack: str = "",
 ) -> dict[str, Any]:
-    """Generate a complete project context blueprint including 4 Mermaid diagrams."""
+    """Generate a complete project context blueprint including 6 UML & architecture diagrams."""
     fallback = _build_deterministic_blueprint(project, idea, target_users, preferred_stack)
     if settings.gemini_api_key or settings.openai_api_key:
         llm_result = _try_llm_blueprint(project, idea, target_users, preferred_stack, fallback)
         if llm_result is not None:
             return llm_result
     return fallback
+
+
+def _safe_float(value: Any, default: float = 3.0) -> float:
+    try:
+        return max(float(value), 0.5)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_int_level(value: Any, default: int = 2) -> int:
+    try:
+        return min(max(int(value), 1), 5)
+    except (TypeError, ValueError):
+        return default
 
 
 def stage_blueprint_proposals(
@@ -505,10 +555,21 @@ def stage_blueprint_proposals(
     blueprint: dict[str, Any],
 ) -> dict[str, int]:
     """Stage Requirements, Decisions, Tasks, Skills, and Blueprint Artifact as pending Proposals."""
+    if not isinstance(blueprint, dict):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Blueprint payload must be a JSON object.",
+        )
+
     existing_req_codes = {r.code.upper() for r in db.scalars(select(Requirement).where(Requirement.project_id == project.id)).all()}
     existing_dec_codes = {d.code.upper() for d in db.scalars(select(Decision).where(Decision.project_id == project.id)).all()}
     existing_task_codes = {t.code.upper() for t in db.scalars(select(Task).where(Task.project_id == project.id)).all()}
     existing_skills = {s.name.strip().lower() for s in db.scalars(select(Skill).where(Skill.project_id == project.id)).all()}
+    blueprint_artifact_title = f"Architecture & Context Blueprint — {project.title}"[:200]
+    existing_artifact_titles = {
+        a.title.strip().lower()
+        for a in db.scalars(select(Artifact).where(Artifact.project_id == project.id)).all()
+    }
 
     pending = db.scalars(select(Proposal).where(Proposal.project_id == project.id, Proposal.status == ProposalStatus.PENDING)).all()
     for p in pending:
@@ -521,12 +582,18 @@ def stage_blueprint_proposals(
             existing_task_codes.add(code)
         elif p.target_entity_type == TargetEntityType.SKILL:
             existing_skills.add(str((p.payload_json or {}).get("name", "")).strip().lower())
+        elif p.target_entity_type == TargetEntityType.ARTIFACT:
+            existing_artifact_titles.add(str((p.payload_json or {}).get("title", "")).strip().lower())
 
     counts = {"requirements": 0, "decisions": 0, "tasks": 0, "skills": 0, "artifacts": 0}
 
-    for r in blueprint.get("requirements", []):
-        code = str(r.get("code", "")).upper()
-        if not code or code in existing_req_codes:
+    reqs_raw = blueprint.get("requirements", [])
+    for r in reqs_raw if isinstance(reqs_raw, list) else []:
+        if not isinstance(r, dict):
+            continue
+        code = str(r.get("code", "")).strip().upper()[:32]
+        title = str(r.get("title", "")).strip()[:200]
+        if len(code) < 2 or len(title) < 2 or code in existing_req_codes:
             continue
         existing_req_codes.add(code)
         db.add(
@@ -538,7 +605,7 @@ def stage_blueprint_proposals(
                 operation=ProposalOperation.CREATE,
                 payload_json={
                     "code": code,
-                    "title": str(r.get("title", ""))[:200],
+                    "title": title,
                     "description": str(r.get("description", "")),
                     "priority": r.get("priority", "medium")
                     if r.get("priority") in ("low", "medium", "high", "critical")
@@ -550,11 +617,16 @@ def stage_blueprint_proposals(
         )
         counts["requirements"] += 1
 
-    for d in blueprint.get("decisions", []):
-        code = str(d.get("code", "")).upper()
-        if not code or code in existing_dec_codes:
+    decs_raw = blueprint.get("decisions", [])
+    for d in decs_raw if isinstance(decs_raw, list) else []:
+        if not isinstance(d, dict):
+            continue
+        code = str(d.get("code", "")).strip().upper()[:32]
+        title = str(d.get("title", "")).strip()[:200]
+        if len(code) < 2 or len(title) < 2 or code in existing_dec_codes:
             continue
         existing_dec_codes.add(code)
+        opts = d.get("options_considered", [])
         db.add(
             Proposal(
                 project_id=project.id,
@@ -564,9 +636,9 @@ def stage_blueprint_proposals(
                 operation=ProposalOperation.CREATE,
                 payload_json={
                     "code": code,
-                    "title": str(d.get("title", ""))[:200],
+                    "title": title,
                     "chosen_option": str(d.get("chosen_option", ""))[:200],
-                    "options_considered": list(d.get("options_considered", [])),
+                    "options_considered": [str(o) for o in opts] if isinstance(opts, list) else [],
                     "trade_offs": str(d.get("trade_offs", "")),
                 },
                 rationale="Generated by Idea Blueprint Engine",
@@ -575,9 +647,13 @@ def stage_blueprint_proposals(
         )
         counts["decisions"] += 1
 
-    for t in blueprint.get("tasks", []):
-        code = str(t.get("code", "")).upper()
-        if not code or code in existing_task_codes:
+    tasks_raw = blueprint.get("tasks", [])
+    for t in tasks_raw if isinstance(tasks_raw, list) else []:
+        if not isinstance(t, dict):
+            continue
+        code = str(t.get("code", "")).strip().upper()[:32]
+        title = str(t.get("title", "")).strip()[:200]
+        if len(code) < 2 or len(title) < 2 or code in existing_task_codes:
             continue
         existing_task_codes.add(code)
         db.add(
@@ -589,9 +665,9 @@ def stage_blueprint_proposals(
                 operation=ProposalOperation.CREATE,
                 payload_json={
                     "code": code,
-                    "title": str(t.get("title", ""))[:200],
+                    "title": title,
                     "phase": str(t.get("phase", "implementation"))[:64],
-                    "estimated_hours": max(float(t.get("estimated_hours", 3.0)), 0.5),
+                    "estimated_hours": _safe_float(t.get("estimated_hours", 3.0)),
                 },
                 rationale="Generated by Idea Blueprint Engine",
                 status=ProposalStatus.PENDING,
@@ -599,8 +675,11 @@ def stage_blueprint_proposals(
         )
         counts["tasks"] += 1
 
-    for s in blueprint.get("skills", []):
-        name = str(s.get("name", "")).strip()
+    skills_raw = blueprint.get("skills", [])
+    for s in skills_raw if isinstance(skills_raw, list) else []:
+        if not isinstance(s, dict):
+            continue
+        name = str(s.get("name", "")).strip()[:120]
         if not name or name.lower() in existing_skills:
             continue
         existing_skills.add(name.lower())
@@ -612,10 +691,10 @@ def stage_blueprint_proposals(
                 target_entity_type=TargetEntityType.SKILL,
                 operation=ProposalOperation.CREATE,
                 payload_json={
-                    "name": name[:120],
+                    "name": name,
                     "category": str(s.get("category", "technical"))[:80],
-                    "current_level": min(max(int(s.get("current_level", 2)), 1), 5),
-                    "target_level": min(max(int(s.get("target_level", 4)), 1), 5),
+                    "current_level": _safe_int_level(s.get("current_level", 2), 2),
+                    "target_level": _safe_int_level(s.get("target_level", 4), 4),
                 },
                 rationale="Generated by Idea Blueprint Engine",
                 status=ProposalStatus.PENDING,
@@ -623,34 +702,36 @@ def stage_blueprint_proposals(
         )
         counts["skills"] += 1
 
-    db.add(
-        Proposal(
-            project_id=project.id,
-            created_by_user_id=user.id,
-            proposer_type=ProposerType.ASSISTANT,
-            target_entity_type=TargetEntityType.ARTIFACT,
-            operation=ProposalOperation.CREATE,
-            payload_json={
-                "title": f"Architecture & Context Blueprint — {project.title}"[:200],
-                "artifact_type": ArtifactType.DIAGRAM.value,
-                "uri_or_path": "blueprint://mermaid-diagrams",
-                "summary": str(blueprint.get("summary", ""))[:1000],
-            },
-            rationale="Full project blueprint & Mermaid diagrams artifact",
-            status=ProposalStatus.PENDING,
+    if blueprint_artifact_title.lower() not in existing_artifact_titles:
+        db.add(
+            Proposal(
+                project_id=project.id,
+                created_by_user_id=user.id,
+                proposer_type=ProposerType.ASSISTANT,
+                target_entity_type=TargetEntityType.ARTIFACT,
+                operation=ProposalOperation.CREATE,
+                payload_json={
+                    "title": blueprint_artifact_title,
+                    "artifact_type": ArtifactType.DIAGRAM.value,
+                    "uri_or_path": "blueprint://mermaid-diagrams",
+                    "summary": str(blueprint.get("summary", ""))[:1000],
+                },
+                rationale="Full project blueprint & Mermaid diagrams artifact",
+                status=ProposalStatus.PENDING,
+            )
         )
-    )
-    counts["artifacts"] = 1
+        counts["artifacts"] = 1
 
-    record_audit_event(
-        db,
-        project_id=project.id,
-        actor_user_id=user.id,
-        actor_type=ActorType.SYSTEM,
-        entity_type="blueprint",
-        entity_id=project.id,
-        action="blueprint_proposals_staged",
-        after_state=counts,
-    )
-    db.commit()
+    if sum(counts.values()) > 0:
+        record_audit_event(
+            db,
+            project_id=project.id,
+            actor_user_id=user.id,
+            actor_type=ActorType.SYSTEM,
+            entity_type="blueprint",
+            entity_id=project.id,
+            action="blueprint_proposals_staged",
+            after_state=counts,
+        )
+        db.commit()
     return counts

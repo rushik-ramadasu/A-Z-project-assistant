@@ -56,7 +56,9 @@ def create_github_repo(
     )
     db.refresh(project)
     try:
-        github_sdlc_service.sync_repository(db, project, github_token=payload.github_token)
+        github_sdlc_service.sync_repository(
+            db, project, github_token=payload.github_token, actor_user_id=current_user.id
+        )
     except Exception:
         pass
     data = github_sdlc_service.get_sdlc_status(db, project)
@@ -73,7 +75,9 @@ def link_github_repo(
     project = require_project_edit(db, project_id, current_user)
     github_sdlc_service.link_repository(db, project, current_user, payload.repo_url)
     db.refresh(project)
-    github_sdlc_service.sync_repository(db, project, github_token=payload.github_token)
+    github_sdlc_service.sync_repository(
+        db, project, github_token=payload.github_token, actor_user_id=current_user.id
+    )
     data = github_sdlc_service.get_sdlc_status(db, project)
     return GitHubSDLCStatusResponse.model_validate(data)
 
@@ -87,7 +91,9 @@ def sync_github_repo(
 ) -> GitHubSDLCStatusResponse:
     project = require_project_edit(db, project_id, current_user)
     token = payload.github_token if payload else None
-    github_sdlc_service.sync_repository(db, project, github_token=token)
+    github_sdlc_service.sync_repository(
+        db, project, github_token=token, actor_user_id=current_user.id
+    )
     data = github_sdlc_service.get_sdlc_status(db, project)
     return GitHubSDLCStatusResponse.model_validate(data)
 

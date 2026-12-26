@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Bot,
   CheckCircle2,
@@ -122,6 +122,15 @@ export function LandingPage({ onAuthenticated, theme, onToggleTheme }: LandingPa
   const [mobileNav, setMobileNav] = useState(false);
   const [activeMod, setActiveMod] = useState(1);
   const [showcaseTab, setShowcaseTab] = useState<typeof SHOWCASE_TABS[number]["id"]>("assistant");
+
+  useEffect(() => {
+    if (!showAuth) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowAuth(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showAuth]);
 
   const selectedModule = GUIDANCE_MODULES.find((m) => m.id === activeMod)!;
   const activeShowcase = SHOWCASE_TABS.find((t) => t.id === showcaseTab)!;

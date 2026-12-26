@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { GitMerge, Plus, Search, Trash2, X } from "lucide-react";
 import { api } from "../api/client";
-import type { ProjectContextSnapshot, Task } from "../types/models";
+import type { Dependency, ProjectContextSnapshot, Task } from "../types/models";
 import { nextCode } from "../utils/codes";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 interface TaskTimelineViewProps {
   projectId: string;
@@ -43,6 +44,16 @@ export function TaskTimelineView({
 
   const [predId, setPredId] = useState("");
   const [succId, setSuccId] = useState("");
+  const [archiveTarget, setArchiveTarget] = useState<Task | null>(null);
+  const [removeDepTarget, setRemoveDepTarget] = useState<Dependency | null>(null);
+
+  const reqById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of context?.requirements ?? []) map.set(r.id, r.code);
+    return map;
+  }, [context?.requirements]);
+
+  const todayIso = new Date().toISOString().slice(0, 10);
 
   useEffect(() => {
     setCode(nextCode("TSK", existingCodes));
@@ -145,7 +156,6 @@ export function TaskTimelineView({
   }
 
   async function handleArchiveTask(task: Task) {
-    if (!window.confirm(`Archive/supersede task ${task.code} (${task.title})?`)) return;
     try {
       const prop = await api.createProposal(projectId, {
         proposer_type: "user",
@@ -157,10 +167,30 @@ export function TaskTimelineView({
       });
       await api.approveProposal(projectId, prop.id, "Task archived");
       setSelectedTask(null);
+      setArchiveTarget(null);
       onNotify("success", `${task.code} archived (audit event logged).`);
       await onRefresh();
     } catch (err) {
       onNotify("error", err instanceof Error ? err.message : "Failed to archive task");
+    }
+  }
+
+  async function handleRemoveDependency(dep: Dependency) {
+    try {
+      const prop = await api.createProposal(projectId, {
+        proposer_type: "user",
+        target_entity_type: "dependency",
+        target_entity_id: dep.id,
+        operation: "delete",
+        payload_json: {},
+        rationale: "Removed task dependency from Task Board",
+      });
+      await api.approveProposal(projectId, prop.id, "Dependency removed");
+      setRemoveDepTarget(null);
+      onNotify("success", "Dependency removed.");
+      await onRefresh();
+    } catch (err) {
+      onNotify("error", err instanceof Error ? err.message : "Failed to remove dependency");
     }
   }
 
@@ -295,7 +325,12 @@ export function TaskTimelineView({
                     onDragStart={(e) => e.dataTransfer.setData("text/plain", t.id)}
                   >
                     <div className="row" style={{ justifyContent: "space-between" }}>
-                      <span className="badge">{t.code}</span>
+                      <div className="row" style={{ gap: 4 }}>
+                        <span className="badge">{t.code}</span>
+                        {t.requirement_id && reqById.get(t.requirement_id) && (
+                          <span className="badge violet">{reqById.get(t.requirement_id)}</span>
+                        )}
+                      </div>
                       <span className="muted" style={{ fontSize: "0.75rem" }}>
                         {t.estimated_hours}h
                       </span>
@@ -322,8 +357,11 @@ export function TaskTimelineView({
                       {t.title}
                     </button>
                     {t.due_date && (
-                      <div className="muted" style={{ fontSize: "0.74rem" }}>
-                        Due: {t.due_date}
+                      <div className="row" style={{ gap: 6, fontSize: "0.74rem" }}>
+                        <span className="muted">Due: {t.due_date}</span>
+                        {t.status !== "done" && t.due_date < todayIso && (
+                          <span className="badge rejected">Overdue</span>
+                        )}
                       </div>
                     )}
                     <select
@@ -396,8 +434,23 @@ export function TaskTimelineView({
               const pred = taskById.get(d.predecessor_task_id);
               const succ = taskById.get(d.successor_task_id);
               return (
-                <span key={d.id} className="badge violet">
+                <span key={d.id} className="badge violet" style={{ gap: 6 }}>
                   {pred?.code ?? "?"} → {succ?.code ?? "?"}
+                  <button
+                    type="button"
+                    aria-label={`Remove dependency ${pred?.code ?? ""} to ${succ?.code ?? ""}`}
+                    style={{
+                      border: "none",
+                      background: "transparent",
+                      padding: 0,
+                      display: "inline-flex",
+                      cursor: "pointer",
+                      color: "inherit",
+                    }}
+                    onClick={() => setRemoveDepTarget(d)}
+                  >
+                    <X size={12} />
+                  </button>
                 </span>
               );
             })}
@@ -470,7 +523,7 @@ export function TaskTimelineView({
                 <button
                   type="button"
                   className="btn btn-danger btn-sm"
-                  onClick={() => handleArchiveTask(selectedTask)}
+                  onClick={() => setArchiveTarget(selectedTask)}
                 >
                   <Trash2 size={14} /> Archive Task
                 </button>
@@ -482,6 +535,27 @@ export function TaskTimelineView({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(archiveTarget)}
+        title="Archive task?"
+        message={
+          archiveTarget
+            ? `Archive/supersede task ${archiveTarget.code} (${archiveTarget.title})? This creates an audit-logged supersede event.`
+            : ""
+        }
+        confirmLabel="Archive task"
+        onCancel={() => setArchiveTarget(null)}
+        onConfirm={() => archiveTarget && handleArchiveTask(archiveTarget)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(removeDepTarget)}
+        title="Remove dependency?"
+        message="Remove this task dependency edge via the proposal and audit workflow?"
+        confirmLabel="Remove dependency"
+        onCancel={() => setRemoveDepTarget(null)}
+        onConfirm={() => removeDepTarget && handleRemoveDependency(removeDepTarget)}
+      />
     </div>
   );
 }

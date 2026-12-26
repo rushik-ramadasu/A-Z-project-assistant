@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import get_current_user
-from app.models.context import Skill
+from app.models.context import Evidence, Skill
 from app.models.enums import (
     ApprovalState,
     EvidenceSourceType,
@@ -98,6 +98,30 @@ def save_paper_as_evidence_proposal(
 ) -> dict:
     """Stage a scholarly paper as a pending Evidence Proposal (human-in-the-loop)."""
     require_project_edit(db, project_id, current_user)
+    clean_title = payload.title.strip()[:240]
+    existing_ev = db.scalars(
+        select(Evidence).where(Evidence.project_id == project_id)
+    ).all()
+    if any(e.title.strip().lower() == clean_title.lower() for e in existing_ev):
+        return {
+            "proposal_id": "",
+            "status": "already_exists",
+            "message": "This paper is already saved in your project's Evidence records.",
+        }
+    pending_ev = db.scalars(
+        select(Proposal).where(
+            Proposal.project_id == project_id,
+            Proposal.status == ProposalStatus.PENDING,
+            Proposal.target_entity_type == TargetEntityType.EVIDENCE,
+        )
+    ).all()
+    for p in pending_ev:
+        if str((p.payload_json or {}).get("title", "")).strip().lower() == clean_title.lower():
+            return {
+                "proposal_id": p.id,
+                "status": "pending",
+                "message": "This paper is already staged as a pending Evidence proposal.",
+            }
     proposal = Proposal(
         project_id=project_id,
         created_by_user_id=current_user.id,
@@ -106,7 +130,7 @@ def save_paper_as_evidence_proposal(
         operation=ProposalOperation.CREATE,
         payload_json={
             "source_type": EvidenceSourceType.PAPER.value,
-            "title": payload.title[:240],
+            "title": clean_title,
             "source_url": payload.source_url[:500],
             "citation_text": payload.citation_text,
             "content_excerpt": payload.abstract_excerpt,

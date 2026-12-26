@@ -6,6 +6,7 @@ import { GUIDANCE_MODULES } from "../types/models";
 
 interface GuidanceChatViewProps {
   projectId: string;
+  canEdit?: boolean;
   context: ProjectContextSnapshot | null;
   proposals: Proposal[];
   onRefresh: () => Promise<void>;
@@ -28,6 +29,44 @@ const SUGGESTED_PROMPTS = [
   { label: "Help me understand my project progress.", moduleId: 6 },
 ];
 
+function renderInline(text: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return <code key={idx}>{part.slice(1, -1)}</code>;
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="code-block-wrap">
+      <div className="code-block-head">
+        <span>{lang || "code"}</span>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={() => {
+            navigator.clipboard.writeText(code);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          }}
+        >
+          <Copy size={12} /> {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <pre>
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
 function StructuredMessage({
   text,
   codeSnippet,
@@ -35,54 +74,54 @@ function StructuredMessage({
   text: string;
   codeSnippet?: string;
 }) {
-  const [copied, setCopied] = useState(false);
-
-  function copyCode() {
-    if (!codeSnippet) return;
-    navigator.clipboard.writeText(codeSnippet);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  }
+  const segments = text.split(/(```[\s\S]*?```)/g);
 
   return (
     <div className="stack" style={{ gap: 8 }}>
-      {text.split("\n").map((line, i) => {
-        if (line.startsWith("### ")) {
-          return (
-            <div key={i} style={{ fontWeight: 700, fontSize: "0.95rem" }}>
-              {line.slice(4)}
-            </div>
-          );
+      {segments.map((seg, sIdx) => {
+        if (seg.startsWith("```") && seg.endsWith("```")) {
+          const inner = seg.slice(3, -3);
+          const firstNl = inner.indexOf("\n");
+          const lang = firstNl >= 0 ? inner.slice(0, firstNl).trim() : "";
+          const code = firstNl >= 0 ? inner.slice(firstNl + 1).replace(/\n$/, "") : inner;
+          return <CodeBlock key={sIdx} lang={lang} code={code} />;
         }
-        if (line.startsWith("- ")) {
-          return (
-            <div key={i} style={{ paddingLeft: 12 }}>
-              • {line.slice(2)}
-            </div>
-          );
-        }
-        return line.trim() ? <div key={i}>{line}</div> : null;
+        return seg.split("\n").map((line, i) => {
+          const key = `${sIdx}-${i}`;
+          if (line.startsWith("### ") || line.startsWith("## ")) {
+            const content = line.replace(/^#{2,3}\s+/, "");
+            return (
+              <div key={key} style={{ fontWeight: 700, fontSize: "0.95rem" }}>
+                {renderInline(content)}
+              </div>
+            );
+          }
+          if (line.startsWith("- ") || line.startsWith("* ")) {
+            return (
+              <div key={key} style={{ paddingLeft: 12 }}>
+                • {renderInline(line.slice(2))}
+              </div>
+            );
+          }
+          if (/^\d+\.\s+/.test(line)) {
+            return (
+              <div key={key} style={{ paddingLeft: 12 }}>
+                {renderInline(line)}
+              </div>
+            );
+          }
+          return line.trim() ? <div key={key}>{renderInline(line)}</div> : null;
+        });
       })}
 
-      {codeSnippet && (
-        <div className="code-block-wrap">
-          <div className="code-block-head">
-            <span>staged_proposal.json</span>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={copyCode}>
-              <Copy size={12} /> {copied ? "Copied" : "Copy"}
-            </button>
-          </div>
-          <pre>
-            <code>{codeSnippet}</code>
-          </pre>
-        </div>
-      )}
+      {codeSnippet && <CodeBlock lang="staged_proposal.json" code={codeSnippet} />}
     </div>
   );
 }
 
 export function GuidanceChatView({
   projectId,
+  canEdit = true,
   proposals,
   onRefresh,
   onNotify,
@@ -167,7 +206,7 @@ export function GuidanceChatView({
 
     setBusy(true);
     try {
-      const res = await api.queryGuidance(projectId, userText, modId, true);
+      const res = await api.queryGuidance(projectId, userText, modId, canEdit);
       await onRefresh();
       loadHistory();
 
@@ -255,7 +294,19 @@ export function GuidanceChatView({
                 </div>
               </div>
             </div>
-            <span className="badge violet">Context-Grounded Agent</span>
+            <div className="row">
+              {!canEdit && <span className="badge pending">Read-only mode</span>}
+              <span className="badge violet">Context-Grounded Agent</span>
+              {messages.length > 1 && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setMessages((prev) => prev.slice(0, 1))}
+                >
+                  Clear Chat
+                </button>
+              )}
+            </div>
           </div>
 
           {error && <div className="error-banner">{error}</div>}
@@ -274,11 +325,27 @@ export function GuidanceChatView({
                       {m.role === "user" ? "You" : "A-Z Assistant"} • {m.moduleName}
                     </span>
                   </span>
-                  {m.provider && m.provider !== "ready" && (
-                    <span className="badge" style={{ fontSize: "0.68rem" }}>
-                      {m.provider}
-                    </span>
-                  )}
+                  <div className="row" style={{ gap: 6 }}>
+                    {m.provider && m.provider !== "ready" && (
+                      <span className="badge" style={{ fontSize: "0.68rem" }}>
+                        {m.provider}
+                      </span>
+                    )}
+                    {m.role === "assistant" && m.provider !== "ready" && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: "2px 6px", fontSize: "0.7rem" }}
+                        aria-label="Copy response"
+                        onClick={() => {
+                          navigator.clipboard.writeText(m.text);
+                          onNotify("success", "Response copied.");
+                        }}
+                      >
+                        <Copy size={12} />
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <StructuredMessage text={m.text} codeSnippet={m.codeSnippet} />
               </div>

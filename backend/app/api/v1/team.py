@@ -171,8 +171,12 @@ def update_member_permissions(
     }
     if payload.role in ("editor", "viewer"):
         member.role = payload.role
+        if payload.can_edit is None:
+            member.can_edit = payload.role == "editor"
     if payload.can_edit is not None:
         member.can_edit = payload.can_edit
+        if payload.role is None:
+            member.role = "editor" if payload.can_edit else "viewer"
     if payload.can_approve is not None:
         member.can_approve = payload.can_approve
 

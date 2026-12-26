@@ -33,7 +33,9 @@ export function AuditLogsView({ project, auditEvents, onRefresh }: AuditLogsView
   useEffect(() => {
     if (!live) return;
     const timer = window.setInterval(() => {
-      onRefresh();
+      if (!document.hidden) {
+        onRefresh();
+      }
     }, 5000);
     return () => window.clearInterval(timer);
   }, [live, onRefresh]);
@@ -161,7 +163,7 @@ export function AuditLogsView({ project, auditEvents, onRefresh }: AuditLogsView
           style={{
             maxHeight: 520,
             overflowY: "auto",
-            fontFamily: '"Geist Mono", ui-monospace, monospace',
+            fontFamily: '"IBM Plex Mono", ui-monospace, monospace',
             fontSize: "0.79rem",
           }}
         >
@@ -194,23 +196,13 @@ export function AuditLogsView({ project, auditEvents, onRefresh }: AuditLogsView
                   key={ev.id}
                   type="button"
                   onClick={() => setSelected(ev)}
-                  style={{
-                    width: "100%",
-                    textAlign: "left",
-                    border: "none",
-                    borderBottom: "1px solid var(--border)",
-                    background: "transparent",
-                    padding: "9px 16px",
-                    display: "grid",
-                    gridTemplateColumns: "82px 58px 135px 1fr",
-                    gap: 12,
-                    alignItems: "center",
-                    cursor: "pointer",
-                  }}
+                  className="audit-row"
                 >
                   <span style={{ color: "var(--muted)" }}>{ts}</span>
                   <span style={{ color: lvl.color, fontWeight: 600 }}>[{lvl.label}]</span>
-                  <span style={{ color: "var(--text-secondary)" }}>{ev.entity_type}</span>
+                  <span className="audit-row-entity" style={{ color: "var(--text-secondary)" }}>
+                    {ev.entity_type}
+                  </span>
                   <span style={{ color: "var(--text)", wordBreak: "break-word" }}>
                     <strong>{ev.action}</strong>{" "}
                     <span style={{ color: "var(--muted)" }}>— {summary}</span>

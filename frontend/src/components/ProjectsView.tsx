@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Calendar, FolderKanban, GitBranch, Pencil, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
 import { api } from "../api/client";
 import type { Project, ProjectContextSnapshot } from "../types/models";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 interface ProjectsViewProps {
   projects: Project[];
@@ -62,6 +63,7 @@ export function ProjectsView({
   const [newRepoName, setNewRepoName] = useState("");
   const [newRepoPrivate, setNewRepoPrivate] = useState(false);
   const [newRepoToken, setNewRepoToken] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
 
   const filtered = useMemo(() => {
     return projects
@@ -198,9 +200,9 @@ export function ProjectsView({
   }
 
   async function handleDelete(p: Project) {
-    if (!window.confirm(`Delete project "${p.title}" and all its data?`)) return;
     try {
       await api.deleteProject(p.id);
+      setDeleteTarget(null);
       await onProjectsChanged();
       onNotify("success", `Project "${p.title}" deleted.`);
     } catch (err) {
@@ -370,6 +372,7 @@ export function ProjectsView({
                     <button
                       className="btn btn-ghost btn-sm"
                       title="Edit project"
+                      aria-label={`Edit ${p.title}`}
                       onClick={() => {
                         setEditing(p);
                         setEditTitle(p.title);
@@ -384,7 +387,8 @@ export function ProjectsView({
                     <button
                       className="btn btn-ghost btn-sm"
                       title="Delete project"
-                      onClick={() => handleDelete(p)}
+                      aria-label={`Delete ${p.title}`}
+                      onClick={() => setDeleteTarget(p)}
                     >
                       <Trash2 size={13} color="var(--red)" />
                     </button>
@@ -589,6 +593,18 @@ export function ProjectsView({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete project?"
+        message={
+          deleteTarget
+            ? `Permanently delete "${deleteTarget.title}" and all its tasks, proposals, and audit logs?`
+            : ""
+        }
+        confirmLabel="Delete project"
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => deleteTarget && handleDelete(deleteTarget)}
+      />
     </div>
   );
 }

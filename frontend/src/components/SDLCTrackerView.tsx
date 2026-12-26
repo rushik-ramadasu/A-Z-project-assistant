@@ -8,11 +8,13 @@ import {
   GitPullRequest,
   Link2,
   RefreshCw,
+  Search,
   ShieldAlert,
   Trash2,
 } from "lucide-react";
 import { api } from "../api/client";
 import type { GitHubSDLCStatus, Project, ProjectContextSnapshot } from "../types/models";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 interface SDLCTrackerViewProps {
   project: Project;
@@ -35,6 +37,8 @@ export function SDLCTrackerView({
   const [activeTab, setActiveTab] = useState<"commits" | "prs" | "issues" | "branches" | "ci">(
     "commits"
   );
+  const [activityQuery, setActivityQuery] = useState("");
+  const [showUnlinkConfirm, setShowUnlinkConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadSDLC = useCallback(async () => {
@@ -111,8 +115,9 @@ export function SDLCTrackerView({
     setError(null);
     try {
       await api.unlinkGitHubRepo(project.id);
+      setShowUnlinkConfirm(false);
       await loadSDLC();
-      onNotify("success", "GitHub repository unlinked.");
+      onNotify("success", "GitHub repository unlinked and open drift alerts cleared.");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to unlink repository";
       setError(msg);
@@ -148,7 +153,11 @@ export function SDLCTrackerView({
               <button className="btn btn-sm" onClick={handleSync} disabled={syncing}>
                 <RefreshCw size={14} /> {syncing ? "Syncing..." : "Sync Now"}
               </button>
-              <button className="btn btn-danger btn-sm" onClick={handleUnlink} disabled={syncing}>
+              <button
+                className="btn btn-danger btn-sm"
+                onClick={() => setShowUnlinkConfirm(true)}
+                disabled={syncing}
+              >
                 <Trash2 size={14} /> Unlink
               </button>
             </div>
@@ -302,35 +311,65 @@ export function SDLCTrackerView({
       {/* Repo Activity Tabs */}
       {repo && sdlc && (
         <div className="card stack">
-          <div className="row">
-            {[
-              { key: "commits", label: `Commits (${sdlc.commits.length})` },
-              { key: "prs", label: `Pull Requests (${sdlc.pull_requests.length})` },
-              { key: "issues", label: `Issues (${sdlc.issues.length})` },
-              { key: "branches", label: `Branches (${sdlc.branches.length})` },
-              { key: "ci", label: `CI Runs (${sdlc.ci_runs.length})` },
-            ].map((t) => (
-              <button
-                key={t.key}
-                className={`btn btn-sm ${activeTab === t.key ? "btn-primary" : ""}`}
-                onClick={() => setActiveTab(t.key as typeof activeTab)}
-              >
-                {t.label}
-              </button>
-            ))}
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <div className="row">
+              {[
+                { key: "commits", label: `Commits (${sdlc.commits.length})` },
+                { key: "prs", label: `Pull Requests (${sdlc.pull_requests.length})` },
+                { key: "issues", label: `Issues (${sdlc.issues.length})` },
+                { key: "branches", label: `Branches (${sdlc.branches.length})` },
+                { key: "ci", label: `CI Runs (${sdlc.ci_runs.length})` },
+              ].map((t) => (
+                <button
+                  key={t.key}
+                  className={`btn btn-sm ${activeTab === t.key ? "btn-primary" : ""}`}
+                  onClick={() => setActiveTab(t.key as typeof activeTab)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <div style={{ position: "relative", width: 230, maxWidth: "100%" }}>
+              <Search
+                size={14}
+                style={{ position: "absolute", left: 10, top: 11, color: "var(--muted)" }}
+              />
+              <input
+                className="input"
+                style={{ paddingLeft: 32, paddingBlock: 6 }}
+                placeholder="Filter activity..."
+                value={activityQuery}
+                onChange={(e) => setActivityQuery(e.target.value)}
+              />
+            </div>
           </div>
 
           {activeTab === "commits" && (
             <div className="stack">
-              {sdlc.commits.length === 0 ? (
-                <div className="muted">No commits found.</div>
+              {sdlc.commits.filter((c) => {
+                const q = activityQuery.trim().toLowerCase();
+                return !q || c.message.toLowerCase().includes(q) || c.sha.toLowerCase().includes(q) || c.author_login.toLowerCase().includes(q);
+              }).length === 0 ? (
+                <div className="muted">No matching commits found.</div>
               ) : (
-                sdlc.commits.map((c) => (
+                sdlc.commits
+                  .filter((c) => {
+                    const q = activityQuery.trim().toLowerCase();
+                    return !q || c.message.toLowerCase().includes(q) || c.sha.toLowerCase().includes(q) || c.author_login.toLowerCase().includes(q);
+                  })
+                  .map((c) => (
                   <div key={c.id} className="kanban-item row" style={{ justifyContent: "space-between" }}>
                     <div className="stack" style={{ gap: 4 }}>
                       <div className="row">
                         <GitCommit size={14} color="var(--accent)" />
-                        <code>{c.sha.slice(0, 7)}</code>
+                        <a
+                          href={`${repo.html_url}/commit/${c.sha}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{ textDecoration: "none" }}
+                        >
+                          <code>{c.sha.slice(0, 7)}</code>
+                        </a>
                         <strong>{c.message.split("\n")[0]}</strong>
                       </div>
                       <div className="muted" style={{ fontSize: "0.76rem" }}>
@@ -357,14 +396,24 @@ export function SDLCTrackerView({
 
           {activeTab === "prs" && (
             <div className="stack">
-              {sdlc.pull_requests.length === 0 ? (
-                <div className="muted">No pull requests found.</div>
+              {sdlc.pull_requests.filter((pr) => {
+                const q = activityQuery.trim().toLowerCase();
+                return !q || pr.title.toLowerCase().includes(q) || String(pr.pr_number).includes(q);
+              }).length === 0 ? (
+                <div className="muted">No matching pull requests found.</div>
               ) : (
-                sdlc.pull_requests.map((pr) => (
+                sdlc.pull_requests
+                  .filter((pr) => {
+                    const q = activityQuery.trim().toLowerCase();
+                    return !q || pr.title.toLowerCase().includes(q) || String(pr.pr_number).includes(q);
+                  })
+                  .map((pr) => (
                   <div key={pr.id} className="kanban-item row" style={{ justifyContent: "space-between" }}>
                     <div className="row">
                       <GitPullRequest size={15} color="var(--accent-2)" />
-                      <strong>#{pr.pr_number}</strong>
+                      <a href={`${repo.html_url}/pull/${pr.pr_number}`} target="_blank" rel="noreferrer">
+                        <strong>#{pr.pr_number}</strong>
+                      </a>
                       <span>{pr.title}</span>
                       <span className="muted">
                         ({pr.head_branch} → {pr.base_branch})
@@ -381,13 +430,24 @@ export function SDLCTrackerView({
 
           {activeTab === "issues" && (
             <div className="stack">
-              {sdlc.issues.length === 0 ? (
-                <div className="muted">No issues found.</div>
+              {sdlc.issues.filter((issue) => {
+                const q = activityQuery.trim().toLowerCase();
+                return !q || issue.title.toLowerCase().includes(q) || String(issue.issue_number).includes(q);
+              }).length === 0 ? (
+                <div className="muted">No matching issues found.</div>
               ) : (
-                sdlc.issues.map((issue) => (
+                sdlc.issues
+                  .filter((issue) => {
+                    const q = activityQuery.trim().toLowerCase();
+                    return !q || issue.title.toLowerCase().includes(q) || String(issue.issue_number).includes(q);
+                  })
+                  .map((issue) => (
                   <div key={issue.id} className="kanban-item row" style={{ justifyContent: "space-between" }}>
                     <div>
-                      <strong>#{issue.issue_number}</strong> {issue.title}
+                      <a href={`${repo.html_url}/issues/${issue.issue_number}`} target="_blank" rel="noreferrer">
+                        <strong>#{issue.issue_number}</strong>
+                      </a>{" "}
+                      {issue.title}
                     </div>
                     <span className={`badge ${issue.state === "open" ? "pending" : "approved"}`}>
                       {issue.state}
@@ -421,7 +481,13 @@ export function SDLCTrackerView({
                 sdlc.ci_runs.map((run) => (
                   <div key={run.id} className="kanban-item row" style={{ justifyContent: "space-between" }}>
                     <div>
-                      <strong>{run.workflow_name}</strong>{" "}
+                      {run.html_url ? (
+                        <a href={run.html_url} target="_blank" rel="noreferrer">
+                          <strong>{run.workflow_name}</strong>
+                        </a>
+                      ) : (
+                        <strong>{run.workflow_name}</strong>
+                      )}{" "}
                       <span className="muted">on {run.branch}</span>
                     </div>
                     <span className={`badge ${run.conclusion === "success" ? "approved" : run.conclusion === "failure" ? "rejected" : "pending"}`}>
@@ -434,6 +500,19 @@ export function SDLCTrackerView({
           )}
         </div>
       )}
+      <ConfirmDialog
+        open={showUnlinkConfirm}
+        title="Unlink GitHub repository?"
+        message={
+          repo
+            ? `Unlink ${repo.owner}/${repo.repo_name} from "${project.title}"? Synced commits/PRs/issues and open drift alerts for this repo link will be cleared.`
+            : ""
+        }
+        confirmLabel="Unlink repository"
+        busy={syncing}
+        onCancel={() => setShowUnlinkConfirm(false)}
+        onConfirm={handleUnlink}
+      />
     </div>
   );
 }

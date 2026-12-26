@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowLeft, KeyRound, Mail, ShieldCheck, X } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, KeyRound, Mail, ShieldCheck, X } from "lucide-react";
 import { api, setStoredToken } from "../api/client";
 import type { User } from "../types/models";
 
@@ -22,6 +22,7 @@ export function AuthScreen({
   const [fullName, setFullName] = useState("");
   const [otp, setOtp] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [info, setInfo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -213,18 +214,30 @@ export function AuthScreen({
                 </button>
               )}
             </div>
-            <input
-              id="auth-password"
-              name="password"
-              autoComplete={mode === "login" ? "current-password" : "new-password"}
-              className="input"
-              type="password"
-              required
-              minLength={8}
-              placeholder="Minimum 8 characters"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
+            <div style={{ position: "relative" }}>
+              <input
+                id="auth-password"
+                name="password"
+                autoComplete={mode === "login" ? "current-password" : "new-password"}
+                className="input"
+                style={{ paddingRight: 40 }}
+                type={showPassword ? "text" : "password"}
+                required
+                minLength={8}
+                placeholder="Minimum 8 characters"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ position: "absolute", right: 4, top: 4, padding: 5 }}
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+              >
+                {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
           </div>
 
           <button className="btn btn-primary" type="submit" disabled={loading}>
@@ -283,6 +296,7 @@ export function AuthScreen({
               className="input"
               type="text"
               inputMode="numeric"
+              autoComplete="one-time-code"
               pattern="\d{6}"
               maxLength={6}
               required

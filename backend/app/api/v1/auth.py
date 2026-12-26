@@ -102,7 +102,7 @@ def forgot_password(
     db: Annotated[Session, Depends(get_db)],
 ) -> ForgotPasswordResponse:
     """Generate a 6-digit MFA OTP and send it to the user's registered email."""
-    if settings.environment == "production" and not settings.smtp_host and not settings.resend_api_key:
+    if settings.environment.lower() == "production" and not settings.smtp_host and not settings.resend_api_key:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Email delivery (RESEND_API_KEY or SMTP) is not configured on this server.",
@@ -145,7 +145,7 @@ def forgot_password(
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Failed to send OTP email. Check SMTP configuration.",
+                detail="Failed to send OTP email. Check email provider (RESEND_API_KEY / SMTP) configuration.",
             ) from exc
 
     return ForgotPasswordResponse(

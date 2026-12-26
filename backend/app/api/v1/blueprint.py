@@ -47,7 +47,7 @@ def generate_blueprint(
     db: Annotated[Session, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    """Generate full project context + 4 Mermaid diagrams from a raw project idea."""
+    """Generate full project context + 6 UML & architecture Mermaid diagrams from a raw project idea."""
     project = (
         require_project_edit(db, project_id, current_user)
         if payload.stage_proposals
@@ -83,5 +83,9 @@ def apply_blueprint(
     return {
         "staged_counts": counts,
         "total_staged": total,
-        "message": f"Staged {total} proposal(s) from the blueprint. Review them in Proposals & Approvals.",
+        "message": (
+            f"Staged {total} proposal(s) from the blueprint. Review them in Proposals & Approvals."
+            if total > 0
+            else "All items from this blueprint are already accepted or pending review."
+        ),
     }

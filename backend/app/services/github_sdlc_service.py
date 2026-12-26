@@ -53,8 +53,14 @@ def parse_github_repo(repo_url_or_slug: str) -> tuple[str, str]:
     if raw.endswith(".git"):
         raw = raw[:-4]
 
-    if "github.com" in raw:
+    if "github.com" in raw.lower():
         parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+        host = (parsed.hostname or "").lower()
+        if host not in ("github.com", "www.github.com"):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Invalid GitHub URL. Host must be github.com.",
+            )
         parts = [p for p in parsed.path.split("/") if p]
         if len(parts) < 2:
             raise HTTPException(
@@ -151,6 +157,12 @@ def unlink_repository(db: Session, project: Project, user: User) -> None:
         )
     repo_id = repo.id
     snapshot = {"owner": repo.owner, "repo_name": repo.repo_name}
+    db.execute(
+        delete(SDLCDriftAlert).where(
+            SDLCDriftAlert.project_id == project.id,
+            SDLCDriftAlert.status == DriftAlertStatus.OPEN,
+        )
+    )
     db.delete(repo)
     record_audit_event(
         db,
@@ -166,7 +178,13 @@ def unlink_repository(db: Session, project: Project, user: User) -> None:
 
 
 def _gh_get(url: str, headers: dict[str, str], params: dict | None = None) -> dict | list:
-    resp = httpx.get(url, headers=headers, params=params, timeout=15.0)
+    try:
+        resp = httpx.get(url, headers=headers, params=params, timeout=15.0)
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not reach GitHub API. Please try again shortly.",
+        ) from exc
     if resp.status_code == 404:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -182,7 +200,15 @@ def _gh_get(url: str, headers: dict[str, str], params: dict | None = None) -> di
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="GitHub API rate limit exceeded. Provide a GitHub token to increase limits.",
         )
-    resp.raise_for_status()
+    try:
+        resp.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 409:
+            raise
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"GitHub API returned unexpected status {exc.response.status_code}.",
+        ) from exc
     return resp.json()
 
 
@@ -224,6 +250,8 @@ def sync_repository(
     db: Session,
     project: Project,
     github_token: str | None = None,
+    *,
+    actor_user_id: str | None = None,
 ) -> GitHubRepository:
     """Fetch branches, commits, PRs, issues, and CI runs from GitHub REST API and run drift checks.
 
@@ -440,7 +468,7 @@ def sync_repository(
     record_audit_event(
         db,
         project_id=project.id,
-        actor_user_id=project.owner_id,
+        actor_user_id=actor_user_id or project.owner_id,
         actor_type=ActorType.SYSTEM,
         entity_type="github_sync",
         entity_id=repo.id,
@@ -476,7 +504,12 @@ def _recompute_drift_alerts(
     commits = db.scalars(
         select(GitHubCommit).where(GitHubCommit.repository_id == repo.id)
     ).all()
-    linked_task_codes = {code for c in commits for code in (c.linked_task_codes or [])}
+    prs = db.scalars(
+        select(GitHubPullRequest).where(GitHubPullRequest.repository_id == repo.id)
+    ).all()
+    linked_task_codes = {code for c in commits for code in (c.linked_task_codes or [])} | {
+        code for pr in prs for code in (pr.linked_task_codes or [])
+    }
 
     # 1. Untested accepted requirements
     reqs = db.scalars(
@@ -594,17 +627,23 @@ def create_github_repository(
         "Authorization": f"Bearer {effective_token}",
         "User-Agent": "A-Z-Project-Assistant",
     }
-    resp = httpx.post(
-        "https://api.github.com/user/repos",
-        headers=headers,
-        json={
-            "name": clean_name,
-            "description": description or project.description or "",
-            "private": private,
-            "auto_init": True,
-        },
-        timeout=20.0,
-    )
+    try:
+        resp = httpx.post(
+            "https://api.github.com/user/repos",
+            headers=headers,
+            json={
+                "name": clean_name,
+                "description": description or project.description or "",
+                "private": private,
+                "auto_init": True,
+            },
+            timeout=20.0,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not reach GitHub API to create repository. Please try again.",
+        ) from exc
     if resp.status_code == 401:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -620,7 +659,13 @@ def create_github_repository(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Repository '{clean_name}' already exists or name was rejected by GitHub.",
         )
-    resp.raise_for_status()
+    try:
+        resp.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"GitHub API returned unexpected status {exc.response.status_code}.",
+        ) from exc
     data = resp.json()
     html_url = data.get("html_url", "")
     repo = link_repository(db, project, user, html_url)

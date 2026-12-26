@@ -8,6 +8,7 @@ import {
   GitBranch,
   Kanban,
   ShieldCheck,
+  Sparkles,
 } from "lucide-react";
 import { api } from "../api/client";
 import type {
@@ -26,7 +27,7 @@ interface DashboardViewProps {
   proposals: Proposal[];
   auditEvents: AuditEvent[];
   onNavigate: (
-    tab: "projects" | "guidance" | "tasks" | "proposals" | "sdlc" | "audit"
+    tab: "blueprint" | "projects" | "guidance" | "tasks" | "proposals" | "research" | "sdlc" | "audit"
   ) => void;
 }
 
@@ -47,17 +48,24 @@ export function DashboardView({
 }: DashboardViewProps) {
   const [planning, setPlanning] = useState<PlanningSummary | null>(null);
   const [sdlc, setSdlc] = useState<GitHubSDLCStatus | null>(null);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
+    setSummaryError(null);
     Promise.all([
-      api.getPlanningSummary(project.id).catch(() => null),
-      api.getGitHubSDLC(project.id).catch(() => null),
-    ]).then(([p, g]) => {
-      if (!active) return;
-      setPlanning(p);
-      setSdlc(g);
-    });
+      api.getPlanningSummary(project.id),
+      api.getGitHubSDLC(project.id),
+    ])
+      .then(([p, g]) => {
+        if (!active) return;
+        setPlanning(p);
+        setSdlc(g);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setSummaryError(err instanceof Error ? err.message : "Could not load dashboard metrics.");
+      });
     return () => {
       active = false;
     };
@@ -90,11 +98,15 @@ export function DashboardView({
           </h2>
           <div className="muted">
             Active workspace: <strong>{project.title}</strong> ({project.domain})
+            {project.target_deadline && ` • Deadline ${project.target_deadline}`}
           </div>
         </div>
         <div className="row">
-          <button className="btn btn-primary" onClick={() => onNavigate("guidance")}>
-            <Bot size={15} /> Ask AI Assistant
+          <button className="btn btn-primary" onClick={() => onNavigate("blueprint")}>
+            <Sparkles size={15} /> Idea Blueprint
+          </button>
+          <button className="btn" onClick={() => onNavigate("guidance")}>
+            <Bot size={15} /> AI Assistant
           </button>
           <button className="btn" onClick={() => onNavigate("tasks")}>
             <Kanban size={15} /> Task Board
@@ -105,9 +117,33 @@ export function DashboardView({
         </div>
       </div>
 
+      {summaryError && <div className="error-banner">{summaryError}</div>}
+
+      {tasks.length === 0 && reqs.length === 0 && !repo && (
+        <div className="card stack" style={{ borderColor: "var(--accent-border)", background: "var(--accent-soft)" }}>
+          <strong style={{ fontSize: "0.96rem" }}>Quick start checklist for {project.title}</strong>
+          <div className="row">
+            <button className="btn btn-primary btn-sm" onClick={() => onNavigate("blueprint")}>
+              <Sparkles size={14} /> 1. Generate Idea Blueprint &amp; 6 UML Diagrams
+            </button>
+            <button className="btn btn-sm" onClick={() => onNavigate("sdlc")}>
+              <GitBranch size={14} /> 2. Link a GitHub Repo
+            </button>
+            <button className="btn btn-sm" onClick={() => onNavigate("research")}>
+              3. Add Requirements &amp; Skills
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Real Workspace Statistics */}
       <div className="grid-4">
-        <div className="card">
+        <button
+          type="button"
+          className="card card-interactive"
+          style={{ textAlign: "left", cursor: "pointer" }}
+          onClick={() => onNavigate("projects")}
+        >
           <div className="stat-label">Total / Active Projects</div>
           <div className="stat-value">
             {projects.length}{" "}
@@ -115,23 +151,38 @@ export function DashboardView({
               / {activeProjects}
             </span>
           </div>
-          <div className="muted">Owned workspaces</div>
-        </div>
-        <div className="card">
+          <div className="muted">Accessible workspaces</div>
+        </button>
+        <button
+          type="button"
+          className="card card-interactive"
+          style={{ textAlign: "left", cursor: "pointer" }}
+          onClick={() => onNavigate("tasks")}
+        >
           <div className="stat-label">Weighted Progress</div>
           <div className="stat-value">{progressPct}%</div>
           <div className="muted">
             {doneTasks} / {tasks.length} tasks • {planning?.remaining_hours ?? 0}h left
           </div>
-        </div>
-        <div className="card">
+        </button>
+        <button
+          type="button"
+          className="card card-interactive"
+          style={{ textAlign: "left", cursor: "pointer" }}
+          onClick={() => onNavigate("research")}
+        >
           <div className="stat-label">Req Test Coverage</div>
           <div className="stat-value">{planning?.req_test_coverage_pct ?? 0}%</div>
           <div className="muted">
             {validatedReqs} / {reqs.length} validated
           </div>
-        </div>
-        <div className="card">
+        </button>
+        <button
+          type="button"
+          className="card card-interactive"
+          style={{ textAlign: "left", cursor: "pointer" }}
+          onClick={() => onNavigate("proposals")}
+        >
           <div className="stat-label">Project Health</div>
           <div className="stat-value" style={{ fontSize: "1.3rem", marginTop: 10 }}>
             <span className={`badge ${healthLabel === "Healthy" ? "approved" : "pending"}`}>
@@ -143,7 +194,7 @@ export function DashboardView({
               ? `Risk ratio: ${planning.schedule_risk_ratio}x`
               : `${pendingProposals.length} pending approvals`}
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Deterministic Next-Step Recommendations + Progress Breakdown */}

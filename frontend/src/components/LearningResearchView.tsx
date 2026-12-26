@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { BookOpen, ExternalLink, GraduationCap, Plus, Search } from "lucide-react";
+import { BookOpen, ExternalLink, GraduationCap, Plus, Search, Trash2 } from "lucide-react";
 import { api } from "../api/client";
 import type { ProjectContextSnapshot } from "../types/models";
 import { nextCode } from "../utils/codes";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 interface LearningResearchViewProps {
   projectId: string;
@@ -26,6 +27,16 @@ export function LearningResearchView({
   const reqCodes = useMemo(() => requirements.map((r) => r.code), [requirements]);
   const tcCodes = useMemo(() => testCases.map((t) => t.code), [testCases]);
   const decCodes = useMemo(() => decisions.map((d) => d.code), [decisions]);
+  const reqCodeById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of requirements) map.set(r.id, r.code);
+    return map;
+  }, [requirements]);
+  const [archiveTarget, setArchiveTarget] = useState<{
+    entityType: string;
+    entityId: string;
+    label: string;
+  } | null>(null);
 
   const [reqCode, setReqCode] = useState("REQ-001");
   const [reqTitle, setReqTitle] = useState("");
@@ -174,9 +185,38 @@ export function LearningResearchView({
     }
   }
 
+  async function handleArchiveEntity() {
+    if (!archiveTarget) return;
+    setError(null);
+    try {
+      const p = await api.createProposal(projectId, {
+        proposer_type: "user",
+        target_entity_type: archiveTarget.entityType,
+        target_entity_id: archiveTarget.entityId,
+        operation: "delete",
+        payload_json: {},
+        rationale: `Archived ${archiveTarget.label} from Learning & Research`,
+      });
+      await api.approveProposal(projectId, p.id, "Archived");
+      onNotify("success", `${archiveTarget.label} archived (audit event logged).`);
+      setArchiveTarget(null);
+      await onRefresh();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to archive item";
+      setError(msg);
+      onNotify("error", msg);
+    }
+  }
+
   async function addSkill(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    if (skillTarget < skillCurrent) {
+      const msg = "Target skill level should be greater than or equal to current level.";
+      setError(msg);
+      onNotify("error", msg);
+      return;
+    }
     try {
       const p = await api.createProposal(projectId, {
         proposer_type: "user",
@@ -468,6 +508,14 @@ export function LearningResearchView({
                       Mark Validated
                     </button>
                   )}
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    aria-label={`Archive ${r.code}`}
+                    onClick={() => setArchiveTarget({ entityType: "requirement", entityId: r.id, label: r.code })}
+                  >
+                    <Trash2 size={13} color="var(--red)" />
+                  </button>
                 </div>
               </div>
             ))
@@ -525,9 +573,19 @@ export function LearningResearchView({
             skills.map((s) => (
               <div key={s.id} className="kanban-item row" style={{ justifyContent: "space-between" }}>
                 <strong>{s.name}</strong>
-                <span className="muted">
-                  Level {s.current_level} → {s.target_level} (Gap: {Math.max(0, s.target_level - s.current_level)})
-                </span>
+                <div className="row" style={{ gap: 8 }}>
+                  <span className="muted">
+                    Level {s.current_level} → {s.target_level} (Gap: {Math.max(0, s.target_level - s.current_level)})
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    aria-label={`Archive skill ${s.name}`}
+                    onClick={() => setArchiveTarget({ entityType: "skill", entityId: s.id, label: s.name })}
+                  >
+                    <Trash2 size={13} color="var(--red)" />
+                  </button>
+                </div>
               </div>
             ))
           )}
@@ -573,11 +631,21 @@ export function LearningResearchView({
             <div className="muted">No accepted decisions yet. Record an ADR above or via AI Assistant Module 4.</div>
           ) : (
             decisions.map((d) => (
-              <div key={d.id} className="kanban-item">
-                <span className="badge">{d.code}</span> <strong>{d.title}</strong>
-                <div className="muted" style={{ marginTop: 4 }}>
-                  Chosen: {d.chosen_option || "—"}
+              <div key={d.id} className="kanban-item row" style={{ justifyContent: "space-between" }}>
+                <div>
+                  <span className="badge">{d.code}</span> <strong>{d.title}</strong>
+                  <div className="muted" style={{ marginTop: 4 }}>
+                    Chosen: {d.chosen_option || "—"}
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  aria-label={`Archive ${d.code}`}
+                  onClick={() => setArchiveTarget({ entityType: "decision", entityId: d.id, label: d.code })}
+                >
+                  <Trash2 size={13} color="var(--red)" />
+                </button>
               </div>
             ))
           )}
@@ -643,26 +711,40 @@ export function LearningResearchView({
           ) : (
             testCases.map((tc) => (
               <div key={tc.id} className="kanban-item row" style={{ justifyContent: "space-between" }}>
-                <div>
-                  <span className="badge">{tc.code}</span> {tc.title}
+                <div className="row" style={{ gap: 6 }}>
+                  <span className="badge">{tc.code}</span>
+                  {reqCodeById.get(tc.requirement_id) && (
+                    <span className="badge violet">{reqCodeById.get(tc.requirement_id)}</span>
+                  )}
+                  <span>{tc.title}</span>
                 </div>
-                <select
-                  className="select"
-                  style={{ width: 108, padding: "4px 8px", fontSize: "0.78rem" }}
-                  value={tc.execution_status}
-                  aria-label={`Execution status for ${tc.code}`}
-                  onChange={(e) =>
-                    updateTestCaseStatus(
-                      tc.id,
-                      tc.code,
-                      e.target.value as "draft" | "passing" | "failing"
-                    )
-                  }
-                >
-                  <option value="draft">draft</option>
-                  <option value="passing">passing</option>
-                  <option value="failing">failing</option>
-                </select>
+                <div className="row" style={{ gap: 6 }}>
+                  <select
+                    className="select"
+                    style={{ width: 108, padding: "4px 8px", fontSize: "0.78rem" }}
+                    value={tc.execution_status}
+                    aria-label={`Execution status for ${tc.code}`}
+                    onChange={(e) =>
+                      updateTestCaseStatus(
+                        tc.id,
+                        tc.code,
+                        e.target.value as "draft" | "passing" | "failing"
+                      )
+                    }
+                  >
+                    <option value="draft">draft</option>
+                    <option value="passing">passing</option>
+                    <option value="failing">failing</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    aria-label={`Archive ${tc.code}`}
+                    onClick={() => setArchiveTarget({ entityType: "test_case", entityId: tc.id, label: tc.code })}
+                  >
+                    <Trash2 size={13} color="var(--red)" />
+                  </button>
+                </div>
               </div>
             ))
           )}
@@ -706,11 +788,34 @@ export function LearningResearchView({
                   </div>
                 )}
               </div>
-              <span className="badge">{ev.trust_level}</span>
+              <div className="row" style={{ gap: 6 }}>
+                <span className="badge">{ev.trust_level}</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  aria-label={`Archive evidence ${ev.title}`}
+                  onClick={() => setArchiveTarget({ entityType: "evidence", entityId: ev.id, label: ev.title })}
+                >
+                  <Trash2 size={13} color="var(--red)" />
+                </button>
+              </div>
             </div>
           ))
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(archiveTarget)}
+        title="Archive record?"
+        message={
+          archiveTarget
+            ? `Archive "${archiveTarget.label}"? It will be superseded and recorded in the immutable audit trail.`
+            : ""
+        }
+        confirmLabel="Archive"
+        onCancel={() => setArchiveTarget(null)}
+        onConfirm={handleArchiveEntity}
+      />
     </div>
   );
 }

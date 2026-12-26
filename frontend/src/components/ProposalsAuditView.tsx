@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, Eye, X } from "lucide-react";
+import { Check, Eye, Search, X } from "lucide-react";
 import { api } from "../api/client";
 import type { AuditEvent, Proposal } from "../types/models";
 
@@ -19,6 +19,8 @@ export function ProposalsAuditView({
   onNotify,
 }: ProposalsAuditViewProps) {
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "approved" | "rejected">("all");
+  const [entityFilter, setEntityFilter] = useState("all");
+  const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Proposal | null>(null);
   const [reviewNote, setReviewNote] = useState("");
 
@@ -31,11 +33,34 @@ export function ProposalsAuditView({
     return () => window.removeEventListener("keydown", onKey);
   }, [selected]);
 
-  const filtered = useMemo(
-    () =>
-      proposals.filter((p) => statusFilter === "all" || p.status === statusFilter),
-    [proposals, statusFilter]
+  const entityTypes = useMemo(
+    () => Array.from(new Set(proposals.map((p) => p.target_entity_type))),
+    [proposals]
   );
+
+  const statusCounts = useMemo(
+    () => ({
+      all: proposals.length,
+      pending: proposals.filter((p) => p.status === "pending").length,
+      approved: proposals.filter((p) => p.status === "approved").length,
+      rejected: proposals.filter((p) => p.status === "rejected").length,
+    }),
+    [proposals]
+  );
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return proposals.filter((p) => {
+      const okStatus = statusFilter === "all" || p.status === statusFilter;
+      const okEntity = entityFilter === "all" || p.target_entity_type === entityFilter;
+      const okQuery =
+        !q ||
+        p.target_entity_type.toLowerCase().includes(q) ||
+        p.rationale.toLowerCase().includes(q) ||
+        JSON.stringify(p.payload_json).toLowerCase().includes(q);
+      return okStatus && okEntity && okQuery;
+    });
+  }, [proposals, statusFilter, entityFilter, query]);
 
   const pendingProposals = useMemo(
     () => proposals.filter((p) => p.status === "pending"),
@@ -99,10 +124,40 @@ export function ProposalsAuditView({
               className={`btn btn-sm ${statusFilter === s ? "btn-primary" : ""}`}
               onClick={() => setStatusFilter(s)}
             >
-              {s.charAt(0).toUpperCase() + s.slice(1)}
+              {s.charAt(0).toUpperCase() + s.slice(1)} ({statusCounts[s]})
             </button>
           ))}
         </div>
+      </div>
+
+      <div className="card row" style={{ padding: 14 }}>
+        <div style={{ position: "relative", flex: 1, minWidth: 200 }}>
+          <Search
+            size={15}
+            style={{ position: "absolute", left: 10, top: 11, color: "var(--muted)" }}
+          />
+          <input
+            className="input"
+            style={{ paddingLeft: 32 }}
+            placeholder="Filter proposals by code, title, entity, or rationale..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+        <select
+          className="select"
+          style={{ width: 180 }}
+          aria-label="Filter by entity type"
+          value={entityFilter}
+          onChange={(e) => setEntityFilter(e.target.value)}
+        >
+          <option value="all">All entity types</option>
+          {entityTypes.map((et) => (
+            <option key={et} value={et}>
+              {et}
+            </option>
+          ))}
+        </select>
       </div>
 
       {filtered.length === 0 ? (

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckSquare, Layers, Sparkles } from "lucide-react";
+import { CheckSquare, Download, Layers, Sparkles } from "lucide-react";
 import { api } from "../api/client";
 import type { Project } from "../types/models";
 import { MermaidDiagram } from "./MermaidDiagram";
@@ -29,6 +29,7 @@ interface BlueprintData {
 interface IdeaBlueprintViewProps {
   project: Project;
   theme: "dark" | "light";
+  canEdit?: boolean;
   onRefreshProject: () => Promise<void>;
   onNavigateProposals: () => void;
   onNotify: (type: "success" | "error", msg: string) => void;
@@ -44,6 +45,7 @@ const EXAMPLE_IDEAS = [
 export function IdeaBlueprintView({
   project,
   theme,
+  canEdit = true,
   onRefreshProject,
   onNavigateProposals,
   onNotify,
@@ -102,6 +104,58 @@ export function IdeaBlueprintView({
     { key: "lifecycle", label: "SDLC Activity Flow" },
   ] as const;
 
+  function handleDownloadMarkdown() {
+    if (!blueprint) return;
+    const lines = [
+      `# ${project.title} — Project Blueprint`,
+      "",
+      `**Domain:** ${blueprint.domain_label}  `,
+      `**Generated via:** ${blueprint.provider}`,
+      "",
+      "## Summary",
+      blueprint.summary,
+      "",
+      "## Tech Stack & Trade-offs",
+      ...blueprint.tech_stack.map((s) => `- **${s.layer}:** ${s.choice} — ${s.trade_off}`),
+      "",
+      "## Requirements",
+      ...blueprint.requirements.map((r) => `- **${r.code} (${r.priority}):** ${r.title} — ${r.description}`),
+      "",
+      "## Architecture Decisions",
+      ...blueprint.decisions.map((d) => `- **${d.code}:** ${d.title} (Chosen: ${d.chosen_option}) — ${d.trade_offs}`),
+      "",
+      "## Tasks",
+      ...blueprint.tasks.map((t) => `- **${t.code}** (${t.estimated_hours}h, ${t.phase}): ${t.title}`),
+      "",
+      "## Skills",
+      ...blueprint.skills.map((s) => `- ${s.name}: level ${s.current_level} → ${s.target_level}`),
+      "",
+      "## Suggested Test Cases",
+      ...blueprint.test_cases.map((tc) => `- **${tc.code}** (${tc.req_code}): ${tc.title}`),
+      "",
+      "## Risks & Mitigations",
+      ...blueprint.risks.map((r) => `- **${r.risk}** — Mitigation: ${r.mitigation}`),
+      "",
+      "## UML & Architecture Diagrams (Mermaid)",
+      ...diagramTabs.flatMap((d) => [
+        "",
+        `### ${d.label}`,
+        "```mermaid",
+        blueprint.diagrams[d.key],
+        "```",
+      ]),
+      "",
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${project.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-blueprint.md`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    onNotify("success", "Blueprint exported as Markdown.");
+  }
+
   return (
     <div className="stack">
       <div className="card stack">
@@ -111,14 +165,24 @@ export function IdeaBlueprintView({
               <Sparkles size={19} color="var(--accent)" /> Idea → Full Project Blueprint &amp; Diagrams
             </h2>
             <div className="muted">
-              Describe your project idea to generate complete architecture context, ER &amp;
-              sequence diagrams, requirements, decisions, tasks, skills, test cases, and risks.
+              Describe your project idea to generate architecture context, 6 UML &amp; system
+              diagrams, requirements, decisions, tasks, skills, test cases, and risks.
             </div>
           </div>
           {blueprint && (
-            <button className="btn btn-primary" onClick={handleStageAll} disabled={applying}>
-              <CheckSquare size={15} /> {applying ? "Staging..." : "Stage All as Proposals"}
-            </button>
+            <div className="row">
+              <button type="button" className="btn" onClick={handleDownloadMarkdown}>
+                <Download size={15} /> Export .md
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={handleStageAll}
+                disabled={applying || !canEdit}
+                title={!canEdit ? "Read-only access: ask the project owner for edit permission" : undefined}
+              >
+                <CheckSquare size={15} /> {applying ? "Staging..." : "Stage All as Proposals"}
+              </button>
+            </div>
           )}
         </div>
 
@@ -182,7 +246,7 @@ export function IdeaBlueprintView({
             </p>
           </div>
 
-          {/* 4 Interactive Mermaid Diagrams */}
+          {/* 6 Interactive UML & Architecture Diagrams */}
           <div className="stack">
             <div className="row">
               {diagramTabs.map((d) => (
@@ -309,6 +373,10 @@ export function IdeaBlueprintView({
                   <span style={{ fontSize: "0.84rem" }}>{tc.title}</span>
                 </div>
               ))}
+              <div className="muted" style={{ fontSize: "0.74rem" }}>
+                Note: Test cases link to Requirement IDs, so approve the staged REQ proposals first
+                and then add matching test cases in Learning &amp; Research.
+              </div>
             </div>
           </div>
         </div>

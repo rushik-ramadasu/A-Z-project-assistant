@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Shield, Trash2, UserPlus, Users } from "lucide-react";
 import { api } from "../api/client";
 import type { Project } from "../types/models";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 interface TeamViewProps {
   project: Project;
@@ -34,6 +35,7 @@ export function TeamView({ project, onNotify }: TeamViewProps) {
   const [canEdit, setCanEdit] = useState(false);
   const [canApprove, setCanApprove] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<MemberRow | null>(null);
 
   const loadTeam = useCallback(async () => {
     setLoading(true);
@@ -90,9 +92,9 @@ export function TeamView({ project, onNotify }: TeamViewProps) {
   }
 
   async function handleRemove(m: MemberRow) {
-    if (!window.confirm(`Remove ${m.email} from "${project.title}"?`)) return;
     try {
       await api.removeMember(project.id, m.id);
+      setRemoveTarget(null);
       onNotify("success", `${m.email} removed from team.`);
       await loadTeam();
     } catch (err) {
@@ -210,6 +212,7 @@ export function TeamView({ project, onNotify }: TeamViewProps) {
                 <div className="row">
                   <select
                     className="select"
+                    aria-label={`Role for ${m.full_name || m.email}`}
                     style={{ width: 110, padding: "4px 8px", fontSize: "0.8rem" }}
                     value={m.role}
                     onChange={(e) =>
@@ -224,7 +227,12 @@ export function TeamView({ project, onNotify }: TeamViewProps) {
                   </select>
                   <button
                     className={`btn btn-sm ${m.can_edit ? "btn-success" : ""}`}
-                    onClick={() => togglePermission(m, { can_edit: !m.can_edit })}
+                    onClick={() =>
+                      togglePermission(m, {
+                        can_edit: !m.can_edit,
+                        role: !m.can_edit ? "editor" : "viewer",
+                      })
+                    }
                   >
                     {m.can_edit ? "Can Edit" : "Read-Only"}
                   </button>
@@ -237,7 +245,8 @@ export function TeamView({ project, onNotify }: TeamViewProps) {
                   <button
                     className="btn btn-danger btn-sm"
                     title="Remove member"
-                    onClick={() => handleRemove(m)}
+                    aria-label={`Remove ${m.email}`}
+                    onClick={() => setRemoveTarget(m)}
                   >
                     <Trash2 size={13} />
                   </button>
@@ -255,6 +264,18 @@ export function TeamView({ project, onNotify }: TeamViewProps) {
           ))
         )}
       </div>
+      <ConfirmDialog
+        open={Boolean(removeTarget)}
+        title="Remove team member?"
+        message={
+          removeTarget
+            ? `Remove ${removeTarget.email} from "${project.title}"? They will lose access immediately.`
+            : ""
+        }
+        confirmLabel="Remove member"
+        onCancel={() => setRemoveTarget(null)}
+        onConfirm={() => removeTarget && handleRemove(removeTarget)}
+      />
     </div>
   );
 }

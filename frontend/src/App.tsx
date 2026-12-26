@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   CheckSquare,
@@ -23,9 +23,9 @@ import {
 import { api, getStoredToken, setStoredToken, setUnauthorizedHandler } from "./api/client";
 import { AuditLogsView } from "./components/AuditLogsView";
 import { CommandPalette } from "./components/CommandPalette";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { DashboardView } from "./components/DashboardView";
 import { GuidanceChatView } from "./components/GuidanceChatView";
-import { IdeaBlueprintView } from "./components/IdeaBlueprintView";
 import { LandingPage } from "./components/LandingPage";
 import { LearningResearchView } from "./components/LearningResearchView";
 import { ProjectsView } from "./components/ProjectsView";
@@ -34,6 +34,10 @@ import { SDLCTrackerView } from "./components/SDLCTrackerView";
 import { TaskTimelineView } from "./components/TaskTimelineView";
 import { TeamView } from "./components/TeamView";
 import { ToastList, type ToastItem } from "./components/Toast";
+
+const IdeaBlueprintView = lazy(() =>
+  import("./components/IdeaBlueprintView").then((m) => ({ default: m.IdeaBlueprintView }))
+);
 import { useTheme } from "./hooks/useTheme";
 import type {
   AuditEvent,
@@ -84,8 +88,12 @@ export default function App() {
   const [context, setContext] = useState<ProjectContextSnapshot | null>(null);
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
+  const [projectLoading, setProjectLoading] = useState(false);
+  const [canEditProject, setCanEditProject] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const activeProjectIdRef = useRef(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
 
   const notify = useCallback((type: "success" | "error", message: string) => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -113,9 +121,9 @@ export default function App() {
     try {
       const list = await api.listProjects();
       setProjects(list);
-      if (list.length > 0 && !list.some((p) => p.id === activeProjectId)) {
-        setActiveProjectId(list[0].id);
-      } else if (list.length === 0) {
+      if (list.length > 0) {
+        setActiveProjectId((prev) => (prev && list.some((p) => p.id === prev) ? prev : list[0].id));
+      } else {
         setActiveProjectId("");
         setContext(null);
         setProposals([]);
@@ -125,32 +133,66 @@ export default function App() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load projects");
     }
-  }, [user, activeProjectId]);
+  }, [user]);
 
   useEffect(() => {
     loadProjects();
   }, [loadProjects]);
 
-  const refreshProjectData = useCallback(async () => {
-    if (!activeProjectId) return;
-    setError(null);
+  const refreshProjectData = useCallback(async (opts?: { silent?: boolean }) => {
+    const projectId = activeProjectIdRef.current;
+    if (!projectId) return;
+    if (!opts?.silent) setError(null);
     try {
-      const [ctx, props, audits] = await Promise.all([
-        api.getContext(activeProjectId),
-        api.listProposals(activeProjectId),
-        api.listAuditEvents(activeProjectId),
+      const [ctx, props, audits, team] = await Promise.all([
+        api.getContext(projectId),
+        api.listProposals(projectId),
+        api.listAuditEvents(projectId),
+        api.listMembers(projectId).catch(() => null),
       ]);
+      if (activeProjectIdRef.current !== projectId) return;
       setContext(ctx);
       setProposals(props);
       setAuditEvents(audits);
+      if (team && user) {
+        if (team.is_owner) {
+          setCanEditProject(true);
+        } else {
+          const me = team.members.find((m) => m.user_id === user.id);
+          setCanEditProject(Boolean(me?.can_edit));
+        }
+      }
     } catch (err) {
+      if (activeProjectIdRef.current !== projectId) return;
       setError(err instanceof Error ? err.message : "Failed to load project data");
     }
-  }, [activeProjectId]);
+  }, [user]);
+
+  const refreshAuditOnly = useCallback(async () => {
+    const projectId = activeProjectIdRef.current;
+    if (!projectId) return;
+    try {
+      const audits = await api.listAuditEvents(projectId);
+      if (activeProjectIdRef.current === projectId) {
+        setAuditEvents(audits);
+      }
+    } catch {
+      // silent background poll
+    }
+  }, []);
 
   useEffect(() => {
-    refreshProjectData();
-  }, [refreshProjectData]);
+    if (!activeProjectId) return;
+    setContext(null);
+    setProposals([]);
+    setAuditEvents([]);
+    setProjectLoading(true);
+    refreshProjectData().finally(() => {
+      if (activeProjectIdRef.current === activeProjectId) {
+        setProjectLoading(false);
+      }
+    });
+  }, [activeProjectId, refreshProjectData]);
 
   const handleLogout = useCallback(() => {
     setStoredToken(null);
@@ -199,21 +241,43 @@ export default function App() {
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
   const pendingCount = proposals.filter((p) => p.status === "pending").length;
 
-  const navItems: Array<{ key: TabKey; label: string; icon: typeof LayoutDashboard; badge?: number }> = [
-    { key: "overview", label: "Overview", icon: LayoutDashboard },
-    { key: "blueprint", label: "Idea Blueprint", icon: Sparkles },
-    { key: "projects", label: "My Projects", icon: FolderKanban },
-    { key: "guidance", label: "AI Assistant", icon: MessageSquare },
-    { key: "tasks", label: "Task Board", icon: Kanban },
-    { key: "proposals", label: "Proposals & Approvals", icon: CheckSquare, badge: pendingCount },
-    { key: "research", label: "Learning & Research", icon: BookOpen },
-    { key: "sdlc", label: "SDLC Tracker", icon: GitBranch },
-    { key: "team", label: "Team & Permissions", icon: Users },
-    { key: "audit", label: "Audit Logs", icon: History },
+  const navGroups: Array<{
+    label: string;
+    items: Array<{ key: TabKey; label: string; icon: typeof LayoutDashboard; badge?: number }>;
+  }> = [
+    {
+      label: "Workspace",
+      items: [
+        { key: "overview", label: "Overview", icon: LayoutDashboard },
+        { key: "blueprint", label: "Idea Blueprint", icon: Sparkles },
+        { key: "projects", label: "My Projects", icon: FolderKanban },
+        { key: "guidance", label: "AI Assistant", icon: MessageSquare },
+      ],
+    },
+    {
+      label: "Build & track",
+      items: [
+        { key: "tasks", label: "Task Board", icon: Kanban },
+        { key: "research", label: "Learning & Research", icon: BookOpen },
+        { key: "sdlc", label: "SDLC Tracker", icon: GitBranch },
+      ],
+    },
+    {
+      label: "Governance",
+      items: [
+        { key: "proposals", label: "Proposals & Approvals", icon: CheckSquare, badge: pendingCount },
+        { key: "team", label: "Team & Permissions", icon: Users },
+        { key: "audit", label: "Audit Logs", icon: History },
+      ],
+    },
   ];
+  const navItems = navGroups.flatMap((g) => g.items);
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to content
+      </a>
       {mobileOpen && (
         <div
           className="drawer-backdrop"
@@ -255,29 +319,36 @@ export default function App() {
         </div>
 
         <nav className="nav-list">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.key}
-                className={`nav-btn ${tab === item.key ? "active" : ""}`}
-                onClick={() => {
-                  setTab(item.key);
-                  setError(null);
-                  setMobileOpen(false);
-                }}
-                title={collapsed ? item.label : undefined}
-              >
-                <span className="nav-btn-left">
-                  <Icon size={17} style={{ flexShrink: 0 }} />
-                  {!collapsed && <span>{item.label}</span>}
-                </span>
-                {!collapsed && item.badge !== undefined && item.badge > 0 && (
-                  <span className="badge pending">{item.badge}</span>
-                )}
-              </button>
-            );
-          })}
+          {navGroups.map((group) => (
+            <div key={group.label}>
+              {!collapsed && <div className="nav-group-label">{group.label}</div>}
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const isActive = tab === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    className={`nav-btn ${isActive ? "active" : ""}`}
+                    aria-current={isActive ? "page" : undefined}
+                    onClick={() => {
+                      setTab(item.key);
+                      setError(null);
+                      setMobileOpen(false);
+                    }}
+                    title={collapsed ? item.label : undefined}
+                  >
+                    <span className="nav-btn-left">
+                      <Icon size={17} style={{ flexShrink: 0 }} />
+                      {!collapsed && <span>{item.label}</span>}
+                    </span>
+                    {!collapsed && item.badge !== undefined && item.badge > 0 && (
+                      <span className="badge pending">{item.badge}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
         <div className="stack sidebar-footer" style={{ gap: 2, marginTop: "auto" }}>
@@ -304,7 +375,7 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="main-area">
+      <main id="main-content" className="main-area">
         <header className="topbar">
           <div className="row">
             <button
@@ -316,7 +387,7 @@ export default function App() {
             </button>
             <select
               className="select"
-              style={{ width: 240 }}
+              style={{ width: 240, maxWidth: "60vw" }}
               value={activeProjectId}
               onChange={(e) => setActiveProjectId(e.target.value)}
               disabled={projects.length === 0}
@@ -333,7 +404,7 @@ export default function App() {
               )}
             </select>
             {activeProject && (
-              <button className="btn btn-sm" onClick={refreshProjectData} title="Refresh data">
+              <button className="btn btn-sm" onClick={() => refreshProjectData()} title="Refresh data">
                 <RefreshCw size={14} /> Refresh
               </button>
             )}
@@ -346,11 +417,27 @@ export default function App() {
             >
               Quick Jump <span className="badge" style={{ padding: "1px 6px" }}>Ctrl+K</span>
             </button>
-            <span className="badge">Proposal-Gated Governance</span>
+            {activeProject && !canEditProject ? (
+              <span className="badge pending">Read-only access</span>
+            ) : (
+              <span className="badge">Proposal-gated governance</span>
+            )}
           </div>
         </header>
 
-        {error && <div className="error-banner">{error}</div>}
+        {error && (
+          <div className="error-banner" role="alert">
+            <span>{error}</span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setError(null)}
+              aria-label="Dismiss error"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
 
         {tab === "projects" || !activeProject ? (
           <ProjectsView
@@ -369,6 +456,16 @@ export default function App() {
             onProjectsChanged={loadProjects}
             onNotify={notify}
           />
+        ) : projectLoading && !context ? (
+          <div className="card stack" aria-busy="true" aria-label="Loading workspace">
+            <div className="skeleton" style={{ width: "36%", height: 24 }} />
+            <div className="grid-4">
+              <div className="skeleton" style={{ height: 84 }} />
+              <div className="skeleton" style={{ height: 84 }} />
+              <div className="skeleton" style={{ height: 84 }} />
+              <div className="skeleton" style={{ height: 84 }} />
+            </div>
+          </div>
         ) : (
           <>
             {tab === "overview" && (
@@ -382,17 +479,28 @@ export default function App() {
               />
             )}
             {tab === "blueprint" && (
-              <IdeaBlueprintView
-                project={activeProject}
-                theme={theme}
-                onRefreshProject={refreshProjectData}
-                onNavigateProposals={() => setTab("proposals")}
-                onNotify={notify}
-              />
+              <Suspense
+                fallback={
+                  <div className="card stack" aria-busy="true">
+                    <div className="skeleton" style={{ width: "42%", height: 24 }} />
+                    <div className="skeleton" style={{ height: 140 }} />
+                  </div>
+                }
+              >
+                <IdeaBlueprintView
+                  project={activeProject}
+                  theme={theme}
+                  canEdit={canEditProject}
+                  onRefreshProject={refreshProjectData}
+                  onNavigateProposals={() => setTab("proposals")}
+                  onNotify={notify}
+                />
+              </Suspense>
             )}
             {tab === "guidance" && (
               <GuidanceChatView
                 projectId={activeProject.id}
+                canEdit={canEditProject}
                 context={context}
                 proposals={proposals}
                 onRefresh={refreshProjectData}
@@ -439,7 +547,7 @@ export default function App() {
               <AuditLogsView
                 project={activeProject}
                 auditEvents={auditEvents}
-                onRefresh={refreshProjectData}
+                onRefresh={refreshAuditOnly}
               />
             )}
           </>
@@ -461,51 +569,17 @@ export default function App() {
         }}
       />
 
-      {showLogoutConfirm && (
-        <div className="modal-backdrop" onClick={() => setShowLogoutConfirm(false)}>
-          <div
-            className="modal-content card stack"
-            style={{ maxWidth: 380, boxShadow: "var(--shadow-lg)" }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="row" style={{ justifyContent: "space-between" }}>
-              <h3 className="card-title" style={{ margin: 0 }}>
-                Sign Out?
-              </h3>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setShowLogoutConfirm(false)}
-                aria-label="Close modal"
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <p className="muted" style={{ margin: 0 }}>
-              Do you want to sign out of A-Z Project Assistant?
-            </p>
-            <div className="row" style={{ justifyContent: "flex-end" }}>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setShowLogoutConfirm(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-danger"
-                onClick={() => {
-                  setShowLogoutConfirm(false);
-                  handleLogout();
-                }}
-              >
-                <LogOut size={14} /> Sign Out
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={showLogoutConfirm}
+        title="Sign out?"
+        message="Do you want to sign out of A-Z Project Assistant?"
+        confirmLabel="Sign out"
+        onCancel={() => setShowLogoutConfirm(false)}
+        onConfirm={() => {
+          setShowLogoutConfirm(false);
+          handleLogout();
+        }}
+      />
 
       <ToastList
         toasts={toasts}

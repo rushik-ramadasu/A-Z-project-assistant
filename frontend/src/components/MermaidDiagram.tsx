@@ -10,6 +10,14 @@ interface MermaidDiagramProps {
   theme: "dark" | "light";
 }
 
+function sanitizeSvg(raw: string): string {
+  return raw
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<foreignObject\b[^>]*>[\s\S]*?<\/foreignObject>/gi, "")
+    .replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/javascript\s*:/gi, "");
+}
+
 export function MermaidDiagram({ projectId, title, code, theme }: MermaidDiagramProps) {
   const rawId = useId();
   const safeId = `mmd-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
@@ -29,12 +37,12 @@ export function MermaidDiagram({ projectId, title, code, theme }: MermaidDiagram
         startOnLoad: false,
         theme: theme === "dark" ? "dark" : "default",
         securityLevel: "strict",
-        fontFamily: '"Geist", system-ui, sans-serif',
+        fontFamily: '"IBM Plex Sans", system-ui, sans-serif',
       });
       try {
         const res = await mermaid.render(`${safeId}-${Date.now()}`, code);
         if (!cancelled) {
-          setSvg(res.svg);
+          setSvg(sanitizeSvg(res.svg));
           setSource("local mermaid.js");
           setError(null);
         }
@@ -53,7 +61,7 @@ export function MermaidDiagram({ projectId, title, code, theme }: MermaidDiagram
       .then((res) => {
         if (cancelled) return;
         if (res.svg && res.svg.includes("<svg")) {
-          setSvg(res.svg);
+          setSvg(sanitizeSvg(res.svg));
           setSource(res.source);
         } else {
           renderLocal();
@@ -111,9 +119,9 @@ export function MermaidDiagram({ projectId, title, code, theme }: MermaidDiagram
           className="mermaid-svg-wrap"
           style={{
             overflowX: "auto",
-            background: "#ffffff",
-            border: "1px solid var(--border)",
-            borderRadius: 10,
+            background: source === "local mermaid.js" && theme === "dark" ? "#0b192e" : "#ffffff",
+            border: "1px solid var(--border-strong)",
+            borderRadius: "var(--radius)",
             padding: 16,
             display: "flex",
             justifyContent: "center",

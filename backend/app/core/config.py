@@ -10,7 +10,12 @@ class Settings(BaseSettings):
     jwt_secret_key: str = "dev-only-secret-change-in-production-32bytes"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 10080  # 7 days
-    cors_origins: list[str] = ["http://localhost:5173", "http://localhost:3000"]
+    cors_origins: list[str] = [
+        "http://localhost:5173",
+        "http://localhost:3000",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:3000",
+    ]
 
     # Email settings for MFA / Password Reset OTP (Resend HTTPS API or SMTP)
     resend_api_key: str = ""
