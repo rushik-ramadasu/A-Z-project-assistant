@@ -4,6 +4,7 @@ import {
   Bot,
   CheckCircle2,
   Compass,
+  Download,
   FolderKanban,
   GitBranch,
   Kanban,
@@ -49,6 +50,25 @@ export function DashboardView({
   const [planning, setPlanning] = useState<PlanningSummary | null>(null);
   const [sdlc, setSdlc] = useState<GitHubSDLCStatus | null>(null);
   const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+
+  async function handleExportReadme() {
+    setExporting(true);
+    try {
+      const res = await api.exportProjectReadme(project.id);
+      const blob = new Blob([res.content], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = res.filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setSummaryError(err instanceof Error ? err.message : "Failed to export README");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -113,6 +133,9 @@ export function DashboardView({
           </button>
           <button className="btn" onClick={() => onNavigate("proposals")}>
             <ShieldCheck size={15} /> Approvals ({pendingProposals.length})
+          </button>
+          <button className="btn" onClick={handleExportReadme} disabled={exporting}>
+            <Download size={15} /> {exporting ? "Exporting..." : "Export README.md"}
           </button>
         </div>
       </div>
@@ -214,10 +237,20 @@ export function DashboardView({
             </div>
           ) : (
             planning.recommended_tasks.slice(0, 4).map((t) => (
-              <div
+              <button
                 key={t.id}
+                type="button"
                 className="kanban-item row"
-                style={{ justifyContent: "space-between", flexWrap: "nowrap", alignItems: "flex-start", gap: 10 }}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  cursor: "pointer",
+                  justifyContent: "space-between",
+                  flexWrap: "nowrap",
+                  alignItems: "flex-start",
+                  gap: 10,
+                }}
+                onClick={() => onNavigate("tasks")}
               >
                 <div style={{ minWidth: 0 }}>
                   <span className="badge" style={{ marginRight: 6 }}>{t.code}</span>
@@ -227,7 +260,7 @@ export function DashboardView({
                   </div>
                 </div>
                 <span className="badge violet" style={{ flexShrink: 0 }}>Score {t.score}</span>
-              </div>
+              </button>
             ))
           )}
         </div>
@@ -260,6 +293,52 @@ export function DashboardView({
               <strong>{context?.skills.length ?? 0} skills</strong>
             </div>
           </div>
+          {tasks.length > 0 && (
+            <div className="stack" style={{ gap: 6, marginTop: 4 }}>
+              <div className="stat-label">Progress by phase</div>
+              {Object.entries(
+                tasks.reduce<Record<string, { done: number; total: number }>>((acc, t) => {
+                  const key = (t.phase || "implementation").toLowerCase();
+                  acc[key] = acc[key] || { done: 0, total: 0 };
+                  acc[key].total += 1;
+                  if (t.status === "done") acc[key].done += 1;
+                  return acc;
+                }, {})
+              )
+                .sort(([a], [b]) => {
+                  const order: Record<string, number> = {
+                    foundation: 0,
+                    setup: 0,
+                    security: 1,
+                    auth: 1,
+                    backend: 2,
+                    api: 2,
+                    frontend: 3,
+                    ui: 3,
+                    implementation: 3,
+                    testing: 4,
+                    qa: 4,
+                    deployment: 5,
+                    docs: 5,
+                  };
+                  return (order[a] ?? 3) - (order[b] ?? 3) || a.localeCompare(b);
+                })
+                .map(([phase, stats]) => {
+                const p = Math.round((stats.done / stats.total) * 100);
+                return (
+                  <div key={phase} className="stack" style={{ gap: 3 }}>
+                    <div className="row" style={{ justifyContent: "space-between", fontSize: "0.76rem" }}>
+                      <span style={{ textTransform: "capitalize" }}>{phase}</span>
+                      <span className="muted">{stats.done}/{stats.total}</span>
+                    </div>
+                    <div className="progress-track" style={{ height: 4 }}>
+                      <div className="progress-fill" style={{ width: `${p}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 

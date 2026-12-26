@@ -119,6 +119,16 @@ function StructuredMessage({
   );
 }
 
+const WELCOME_MESSAGE: ChatTurn = {
+  role: "assistant",
+  moduleName: "Context-Aware Agent",
+  provider: "ready",
+  text:
+    "### Connected to Project & GitHub SDLC Context\n" +
+    "- Ask for folder structures, REST API endpoints, README drafts, test scenarios, or next steps.\n" +
+    "- Conversations are saved automatically for this project. Every suggested change is staged as a Proposal before modifying authoritative state.",
+};
+
 export function GuidanceChatView({
   projectId,
   canEdit = true,
@@ -128,17 +138,7 @@ export function GuidanceChatView({
 }: GuidanceChatViewProps) {
   const [selectedModule, setSelectedModule] = useState<number>(10);
   const [prompt, setPrompt] = useState("");
-  const [messages, setMessages] = useState<ChatTurn[]>([
-    {
-      role: "assistant",
-      moduleName: "Context-Aware Agent",
-      provider: "ready",
-      text:
-        "### Connected to Project & GitHub SDLC Context\n" +
-        "- Ask anything about your project, tasks, requirements, tests, architecture, or linked GitHub repo.\n" +
-        "- Every suggested change is staged as a Proposal—nothing mutates authoritative state without your approval.",
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatTurn[]>([WELCOME_MESSAGE]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<
@@ -163,19 +163,34 @@ export function GuidanceChatView({
   };
 
   useEffect(() => {
-    setMessages([
-      {
-        role: "assistant",
-        moduleName: "Context-Aware Agent",
-        provider: "ready",
-        text:
-          "### Connected to Project & GitHub SDLC Context\n" +
-          "- Ask anything about your project, tasks, requirements, tests, architecture, or linked GitHub repo.\n" +
-          "- Every suggested change is staged as a Proposal—nothing mutates authoritative state without your approval.",
-      },
-    ]);
+    let active = true;
     setError(null);
+    api
+      .getGuidanceMessages(projectId)
+      .then((res) => {
+        if (!active) return;
+        if (res.items.length > 0) {
+          setMessages([
+            WELCOME_MESSAGE,
+            ...res.items.map((m) => ({
+              role: m.role,
+              moduleName: m.module_name,
+              provider: m.provider,
+              text: m.content,
+              codeSnippet: m.code_snippet ?? undefined,
+            })),
+          ]);
+        } else {
+          setMessages([WELCOME_MESSAGE]);
+        }
+      })
+      .catch(() => {
+        if (active) setMessages([WELCOME_MESSAGE]);
+      });
     loadHistory();
+    return () => {
+      active = false;
+    };
   }, [projectId]);
 
   useEffect(() => {
@@ -301,7 +316,16 @@ export function GuidanceChatView({
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => setMessages((prev) => prev.slice(0, 1))}
+                  disabled={!canEdit}
+                  onClick={async () => {
+                    try {
+                      await api.clearGuidanceMessages(projectId);
+                      setMessages([WELCOME_MESSAGE]);
+                      onNotify("success", "Chat transcript cleared.");
+                    } catch (err) {
+                      onNotify("error", err instanceof Error ? err.message : "Could not clear chat");
+                    }
+                  }}
                 >
                   Clear Chat
                 </button>

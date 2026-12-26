@@ -38,13 +38,17 @@ def search_research_papers(
     q: Annotated[str, Query(min_length=2, max_length=200)],
     db: Annotated[Session, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
+    sort: Annotated[str, Query(pattern="^(relevance|citations)$")] = "relevance",
 ) -> dict:
     """Search real scholarly papers via the OpenAlex public API (no API key needed)."""
     get_accessible_project(db, project_id, current_user)
+    params: dict[str, str | int] = {"search": q, "per-page": 8}
+    if sort == "citations":
+        params["sort"] = "cited_by_count:desc"
     try:
         resp = httpx.get(
             "https://api.openalex.org/works",
-            params={"search": q, "per-page": 8, "sort": "cited_by_count:desc"},
+            params=params,
             headers={"User-Agent": "A-Z-Project-Assistant/1.0"},
             timeout=15.0,
         )

@@ -1,8 +1,9 @@
+from datetime import date
 import time
 from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -39,7 +40,7 @@ from app.models.github_sdlc import (
     GitHubRepository,
     SDLCDriftAlert,
 )
-from app.models.governance import AIGuidanceLog, Proposal
+from app.models.governance import AIGuidanceLog, GuidanceMessage, ProjectBlueprint, Proposal
 from app.models.project import Project
 from app.models.user import User
 from app.services.audit_service import record_audit_event
@@ -422,9 +423,14 @@ def _build_deterministic_guidance(
             (t for t in ctx["tasks"] if t.status == TaskStatus.TODO),
             key=lambda t: t.code,
         )
+        rem_hours = sum(max(t.estimated_hours - t.actual_hours, 0.0) for t in ctx["tasks"] if t.status != TaskStatus.DONE)
+        if project.target_deadline is not None:
+            days_left = max((project.target_deadline - date.today()).days, 1)
+            pace = round(rem_hours / days_left, 1)
+            lines.append(f"- Schedule Pace: {rem_hours:.1f}h remaining across {days_left} days (~{pace}h/day until {project.target_deadline.isoformat()}).")
         if open_todos:
-            for t in open_todos[:4]:
-                lines.append(f"- Next up: {t.code} — {t.title} ({t.estimated_hours}h est.)")
+            for t in open_todos[:5]:
+                lines.append(f"- Next up: {t.code} ({t.phase}) — {t.title} ({t.estimated_hours}h est.)")
         elif ctx["open_issues"]:
             lines.append("- Use 'Import into Project' in SDLC Tracker to turn open GitHub issues into tracked tasks.")
         else:
@@ -435,24 +441,82 @@ def _build_deterministic_guidance(
             f"- Open drift alerts: {sig['open_drift_alerts']}. Resolve 'done_without_evidence' and 'untested_requirement' alerts before final review."
         )
     elif module_id == 7:
-        lines.append("### Development & Debugging Focus")
+        lines.append("### Development & Implementation Blueprint")
         if ctx["open_issues"]:
             top = ctx["open_issues"][0]
-            lines.append(f"- Open GitHub Issue #{top.issue_number}: {top.title}")
+            lines.append(f"- Priority Open GitHub Issue #{top.issue_number}: {top.title}")
         if ctx["commits"]:
             latest = ctx["commits"][0]
             lines.append(f"- Latest commit {latest.sha[:7]}: {latest.message.splitlines()[0][:90]}")
-        lines.append("- Include TSK-xxx / REQ-xxx codes in commit messages so the SDLC tracker links code to requirements automatically.")
+        # Provide real starter folder structure & REST API contract grounded in project reqs/tasks
+        slug = project.title.lower().replace(" ", "-")[:28]
+        stack_hint = ctx["decisions"][0].chosen_option if ctx["decisions"] else "React + FastAPI + PostgreSQL"
+        lines.append(f"- Active Stack: {stack_hint}")
+        lines.append("- Suggested Starter Structure:")
+        lines.append(
+            "```text\n"
+            f"{slug}/\n"
+            "  backend/\n"
+            "    app/main.py\n"
+            "    app/models/        # DB tables (requirements & entities)\n"
+            "    app/schemas/       # Request/response validation\n"
+            "    app/api/v1/        # Feature route handlers\n"
+            "    app/services/      # Core business logic\n"
+            "    tests/             # Automated pytest checks\n"
+            "  frontend/\n"
+            "    src/api/client.ts  # Typed API wrapper\n"
+            "    src/components/    # Feature screens & reusable UI\n"
+            "  Dockerfile\n"
+            "  README.md\n"
+            "```"
+        )
+        if ctx["reqs"]:
+            lines.append("- Suggested API Endpoints for Your Requirements:")
+            for r in sorted(ctx["reqs"], key=lambda x: x.code)[:5]:
+                res_slug = r.title.lower().split(",")[0].strip().replace(" ", "-")[:24]
+                res_slug = "".join(ch for ch in res_slug if ch.isalnum() or ch == "-").strip("-") or "resource"
+                lines.append(f"  - `GET/POST /api/v1/{res_slug}` — supports **{r.code}** ({r.title})")
+        open_next = sorted((t for t in ctx["tasks"] if t.status != TaskStatus.DONE), key=lambda x: x.code)
+        if open_next:
+            t0 = open_next[0]
+            lines.append(f"- Suggested Git Commit for Next Task: `feat({t0.code}): {t0.title[:50]}`")
+        else:
+            lines.append("- Include `TSK-xxx` / `REQ-xxx` codes in commit messages so the SDLC tracker links code to requirements automatically.")
     elif module_id == 8:
         lines.append("### Testing & Validation Status")
         passing = sum(1 for tc in ctx["test_cases"] if tc.execution_status == TestExecutionStatus.PASSING)
         lines.append(f"- Test Cases: {passing}/{len(ctx['test_cases'])} passing.")
         if ctx["untested_reqs"]:
-            codes = ", ".join(r.code for r in ctx["untested_reqs"][:5])
-            lines.append(f"- Unvalidated requirements requiring passing tests: {codes}.")
+            lines.append("- Recommended Test Cases to Close Coverage Gaps:")
+            for r in sorted(ctx["untested_reqs"], key=lambda x: x.code)[:5]:
+                lines.append(f"  - **{r.code}** ({r.title}): verify happy path, invalid payload (`422`), and unauthorized access (`401/403`).")
     elif module_id == 9:
-        lines.append("### Documentation & Deployment Checklist")
-        lines.append("- Verify README setup/env vars, run pytest + frontend build, and confirm Dockerfile & render.yaml health checks.")
+        lines.append("### Documentation & Deployment Draft")
+        dec_lines = [f"- **{d.code} — {d.title}:** {d.chosen_option}" for d in sorted(ctx["decisions"], key=lambda x: x.code)[:5]] or ["- Add architecture decisions in Learning & Research."]
+        req_lines = [f"- **{r.code}:** {r.title} (`{r.validation_status}`)" for r in sorted(ctx["reqs"], key=lambda x: x.code)[:6]] or ["- Add project requirements in Learning & Research."]
+        readme_draft = "\n".join([
+            f"# {project.title}",
+            "",
+            project.description or "End-to-end software engineering project.",
+            "",
+            "## Progress",
+            f"- Tasks completed: {sig['tasks_done']}/{sig['tasks_total']} ({sig['task_completion_pct']}%)",
+            f"- Requirements validated: {sig['requirements_validated']}/{sig['requirements_total']}",
+            "",
+            "## Key Requirements",
+            *req_lines,
+            "",
+            "## Architecture Decisions",
+            *dec_lines,
+            "",
+            "## Run Locally",
+            "1. Configure `.env` (database URL, JWT secret, optional API keys).",
+            "2. Run backend tests: `pytest -v`",
+            "3. Build frontend: `npm run build`",
+            "4. Start server: `uvicorn app.main:app --host 0.0.0.0 --port 8000`",
+        ])
+        lines.append(f"```markdown\n{readme_draft}\n```")
+        lines.append("- Tip: Use **Export README.md** on the Overview page to download the full version with saved UML diagrams and citations.")
     else:
         lines.append("### Concrete Ways to Improve This Project Right Now")
 
@@ -602,7 +666,33 @@ def run_guidance_query(
         else None
     )
 
+    import json
+
     latency_ms = int((time.perf_counter() - started) * 1000)
+    code_snippet = json.dumps(staged.payload_json, indent=2) if staged is not None else None
+    db.add(
+        GuidanceMessage(
+            project_id=project.id,
+            user_id=user.id,
+            role="user",
+            module_id=resolved_module,
+            module_name=MODULE_NAMES[resolved_module],
+            provider="user",
+            content=prompt.strip(),
+        )
+    )
+    db.add(
+        GuidanceMessage(
+            project_id=project.id,
+            user_id=user.id,
+            role="assistant",
+            module_id=resolved_module,
+            module_name=MODULE_NAMES[resolved_module],
+            provider=provider,
+            content=answer,
+            code_snippet=code_snippet,
+        )
+    )
     log = AIGuidanceLog(
         project_id=project.id,
         user_id=user.id,
@@ -675,3 +765,30 @@ def list_guidance_history(db: Session, project_id: str, limit: int = 30) -> list
         }
         for l in logs
     ]
+
+
+def list_guidance_messages(db: Session, project_id: str, limit: int = 80) -> list[dict[str, Any]]:
+    rows = db.scalars(
+        select(GuidanceMessage)
+        .where(GuidanceMessage.project_id == project_id)
+        .order_by(GuidanceMessage.created_at.asc())
+        .limit(limit)
+    ).all()
+    return [
+        {
+            "id": m.id,
+            "role": m.role,
+            "module_id": m.module_id,
+            "module_name": m.module_name,
+            "provider": m.provider,
+            "content": m.content,
+            "code_snippet": m.code_snippet,
+            "created_at": m.created_at.isoformat(),
+        }
+        for m in rows
+    ]
+
+
+def clear_guidance_messages(db: Session, project_id: str) -> None:
+    db.execute(delete(GuidanceMessage).where(GuidanceMessage.project_id == project_id))
+    db.commit()

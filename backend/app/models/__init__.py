@@ -17,7 +17,13 @@ from app.models.github_sdlc import (
     GitHubRepository,
     SDLCDriftAlert,
 )
-from app.models.governance import AIGuidanceLog, AuditEvent, Proposal
+from app.models.governance import (
+    AIGuidanceLog,
+    AuditEvent,
+    GuidanceMessage,
+    ProjectBlueprint,
+    Proposal,
+)
 from app.models.project import Project, ProjectMember
 from app.models.user import PasswordResetOTP, User
 
@@ -37,6 +43,8 @@ __all__ = [
     "Proposal",
     "AuditEvent",
     "AIGuidanceLog",
+    "ProjectBlueprint",
+    "GuidanceMessage",
     "GitHubRepository",
     "GitHubBranch",
     "GitHubCommit",

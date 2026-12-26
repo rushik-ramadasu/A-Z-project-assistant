@@ -40,6 +40,26 @@ def render_diagram(
     return blueprint_service.render_diagram_via_public_api(payload.code)
 
 
+@router.get("/latest")
+def get_latest_project_blueprint(
+    project_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> dict:
+    """Return the persisted latest Idea Blueprint for this project (or null if none yet)."""
+    get_accessible_project(db, project_id, current_user)
+    record = blueprint_service.get_latest_blueprint(db, project_id)
+    if record is None:
+        return {"blueprint": None, "idea": "", "target_users": "", "preferred_stack": "", "updated_at": None}
+    return {
+        "blueprint": record.blueprint_json,
+        "idea": record.idea,
+        "target_users": record.target_users,
+        "preferred_stack": record.preferred_stack,
+        "updated_at": record.updated_at.isoformat(),
+    }
+
+
 @router.post("/generate")
 def generate_blueprint(
     project_id: str,
@@ -59,12 +79,47 @@ def generate_blueprint(
         target_users=payload.target_users,
         preferred_stack=payload.preferred_stack,
     )
+    blueprint_service.save_project_blueprint(
+        db,
+        project,
+        idea=payload.idea.strip(),
+        target_users=payload.target_users.strip(),
+        preferred_stack=payload.preferred_stack.strip(),
+        blueprint=blueprint,
+    )
     staged_counts = (
         blueprint_service.stage_blueprint_proposals(db, project, current_user, blueprint)
         if payload.stage_proposals
         else None
     )
     return {"blueprint": blueprint, "staged_counts": staged_counts}
+
+
+@router.post("/stage-tests")
+def stage_blueprint_tests(
+    project_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    payload: BlueprintApplyRequest | None = None,
+) -> dict:
+    """Stage Blueprint test cases mapped to real accepted REQ-* UUIDs."""
+    project = require_project_edit(db, project_id, current_user)
+    bp = payload.blueprint if payload else None
+    if bp is None:
+        latest = blueprint_service.get_latest_blueprint(db, project_id)
+        bp = latest.blueprint_json if latest else {}
+    return blueprint_service.stage_blueprint_test_cases(db, project, current_user, bp)
+
+
+@router.post("/link-dependencies")
+def link_blueprint_dependencies(
+    project_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> dict:
+    """Stage acyclic sequential SDLC task dependencies (foundation -> security -> backend -> frontend -> testing -> deploy)."""
+    project = require_project_edit(db, project_id, current_user)
+    return blueprint_service.stage_sequential_dependencies(db, project, current_user)
 
 
 @router.post("/apply")

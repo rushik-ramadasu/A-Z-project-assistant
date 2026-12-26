@@ -107,3 +107,101 @@ def delete_project(
 ) -> None:
     project = project_service.get_owned_project(db, project_id, current_user)
     project_service.delete_project(db, project)
+
+
+@router.get("/{project_id}/export-readme")
+def export_project_readme(
+    project_id: str,
+    db: Annotated[Session, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> dict:
+    """Generate a live submission-ready Markdown README.md from accepted project state."""
+    from sqlalchemy import select
+    from app.models.context import Decision, Evidence, Requirement, Skill, Task, TestCase
+    from app.models.enums import ApprovalState, TaskStatus, ValidationStatus
+    from app.models.github_sdlc import GitHubRepository
+    from app.services import blueprint_service
+
+    project = project_service.get_accessible_project(db, project_id, current_user)
+    reqs = sorted(
+        db.scalars(select(Requirement).where(Requirement.project_id == project_id, Requirement.approval_state == ApprovalState.ACCEPTED)).all(),
+        key=lambda r: r.code,
+    )
+    decs = sorted(
+        db.scalars(select(Decision).where(Decision.project_id == project_id, Decision.approval_state == ApprovalState.ACCEPTED)).all(),
+        key=lambda d: d.code,
+    )
+    tasks = sorted(
+        db.scalars(select(Task).where(Task.project_id == project_id, Task.approval_state == ApprovalState.ACCEPTED)).all(),
+        key=lambda t: t.code,
+    )
+    skills = list(
+        db.scalars(select(Skill).where(Skill.project_id == project_id, Skill.approval_state == ApprovalState.ACCEPTED)).all()
+    )
+    tests = sorted(
+        db.scalars(select(TestCase).where(TestCase.project_id == project_id, TestCase.approval_state == ApprovalState.ACCEPTED)).all(),
+        key=lambda tc: tc.code,
+    )
+    evidence = list(
+        db.scalars(select(Evidence).where(Evidence.project_id == project_id, Evidence.approval_state == ApprovalState.ACCEPTED)).all()
+    )
+    repo = db.scalar(select(GitHubRepository).where(GitHubRepository.project_id == project_id))
+    bp_record = blueprint_service.get_latest_blueprint(db, project_id)
+    done_count = sum(1 for t in tasks if t.status == TaskStatus.DONE)
+    val_count = sum(1 for r in reqs if r.validation_status == ValidationStatus.VALIDATED)
+    pct = round((done_count / len(tasks)) * 100) if tasks else 0
+
+    lines: list[str] = [
+        f"# {project.title}",
+        "",
+        project.description or "Software engineering project managed with A-Z Project Assistant.",
+        "",
+        f"- **Domain:** {project.domain}",
+        f"- **Status:** {project.status.value}",
+        f"- **Target Deadline:** {project.target_deadline.isoformat() if project.target_deadline else 'Unset'}",
+        f"- **Progress:** {done_count}/{len(tasks)} tasks complete ({pct}%)",
+        f"- **Requirements Validated:** {val_count}/{len(reqs)}",
+    ]
+    if repo:
+        lines.append(f"- **Repository:** [{repo.owner}/{repo.repo_name}]({repo.html_url})")
+
+    if reqs:
+        lines += ["", "## Requirements", "| Code | Title | Priority | Validation |", "| :--- | :--- | :--- | :--- |"]
+        for r in reqs:
+            lines.append(f"| {r.code} | {r.title} | {r.priority.value} | {r.validation_status.value} |")
+
+    if decs:
+        lines += ["", "## Architecture Decisions"]
+        for d in decs:
+            lines.append(f"- **{d.code} — {d.title}:** {d.chosen_option or 'Pending'}" + (f" ({d.trade_offs})" if d.trade_offs else ""))
+
+    if tasks:
+        lines += ["", "## Implementation Roadmap", "| Code | Task | Phase | Status | Hours |", "| :--- | :--- | :--- | :--- | :--- |"]
+        for t in tasks:
+            lines.append(f"| {t.code} | {t.title} | {t.phase} | {t.status.value} | {t.actual_hours:g}/{t.estimated_hours:g}h |")
+
+    if tests:
+        lines += ["", "## Test Cases", "| Code | Title | Status |", "| :--- | :--- | :--- |"]
+        for tc in tests:
+            lines.append(f"| {tc.code} | {tc.title} | {tc.execution_status.value} |")
+
+    if skills:
+        lines += ["", "## Skills & Learning Roadmap"]
+        for s in skills:
+            lines.append(f"- **{s.name}:** Level {s.current_level} → {s.target_level}")
+
+    if evidence:
+        lines += ["", "## References & Evidence"]
+        for ev in evidence:
+            lines.append(f"- {ev.citation_text or ev.title}" + (f" — {ev.source_url}" if ev.source_url else ""))
+
+    if bp_record and isinstance(bp_record.blueprint_json, dict):
+        diagrams = bp_record.blueprint_json.get("diagrams") or {}
+        if diagrams.get("architecture"):
+            lines += ["", "## System Architecture", "```mermaid", diagrams["architecture"], "```"]
+        if diagrams.get("er_diagram"):
+            lines += ["", "## Database ER Diagram", "```mermaid", diagrams["er_diagram"], "```"]
+
+    lines += ["", "---", "*Exported from A-Z Project Assistant.*", ""]
+    filename = "".join(ch if ch.isalnum() else "-" for ch in project.title.lower()).strip("-") or "project"
+    return {"filename": f"{filename}-README.md", "content": "\n".join(lines)}

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { CheckSquare, Download, Layers, Sparkles } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CheckSquare, Download, GitMerge, Layers, Sparkles, TestTube2 } from "lucide-react";
 import { api } from "../api/client";
 import type { Project } from "../types/models";
 import { MermaidDiagram } from "./MermaidDiagram";
@@ -30,6 +30,8 @@ interface IdeaBlueprintViewProps {
   project: Project;
   theme: "dark" | "light";
   canEdit?: boolean;
+  autoGenerate?: boolean;
+  onAutoGenerateConsumed?: () => void;
   onRefreshProject: () => Promise<void>;
   onNavigateProposals: () => void;
   onNotify: (type: "success" | "error", msg: string) => void;
@@ -46,6 +48,8 @@ export function IdeaBlueprintView({
   project,
   theme,
   canEdit = true,
+  autoGenerate = false,
+  onAutoGenerateConsumed,
   onRefreshProject,
   onNavigateProposals,
   onNotify,
@@ -54,30 +58,88 @@ export function IdeaBlueprintView({
   const [targetUsers, setTargetUsers] = useState("");
   const [preferredStack, setPreferredStack] = useState("");
   const [generating, setGenerating] = useState(false);
+  const [loadingSaved, setLoadingSaved] = useState(true);
   const [applying, setApplying] = useState(false);
   const [blueprint, setBlueprint] = useState<BlueprintData | null>(null);
+  const [savedAt, setSavedAt] = useState<string | null>(null);
   const [activeDiagram, setActiveDiagram] = useState<
     "architecture" | "class_diagram" | "use_case" | "er_diagram" | "sequence" | "lifecycle"
   >("architecture");
+  const autoRanRef = useRef<string | null>(null);
+  const autoGenerateRef = useRef(autoGenerate);
+  autoGenerateRef.current = autoGenerate;
+  const onAutoGenerateConsumedRef = useRef(onAutoGenerateConsumed);
+  onAutoGenerateConsumedRef.current = onAutoGenerateConsumed;
+  const projectDescRef = useRef(project.description);
+  projectDescRef.current = project.description;
+
+  const runGenerate = useCallback(
+    async (ideaText: string, usersText: string, stackText: string) => {
+      if (!ideaText.trim() || ideaText.trim().length < 5) return;
+      setGenerating(true);
+      try {
+        const res = await api.generateBlueprint(project.id, {
+          idea: ideaText.trim(),
+          target_users: usersText.trim(),
+          preferred_stack: stackText.trim(),
+          stage_proposals: false,
+        });
+        setBlueprint(res.blueprint as BlueprintData);
+        setSavedAt(new Date().toISOString());
+        onNotify("success", "Full project blueprint & 6 UML diagrams saved!");
+      } catch (err) {
+        onNotify("error", err instanceof Error ? err.message : "Blueprint generation failed");
+      } finally {
+        setGenerating(false);
+      }
+    },
+    [project.id, onNotify]
+  );
+
+  useEffect(() => {
+    let active = true;
+    setLoadingSaved(true);
+    setBlueprint(null);
+    setSavedAt(null);
+    setIdea(projectDescRef.current || "");
+    setTargetUsers("");
+    setPreferredStack("");
+
+    api
+      .getLatestBlueprint(project.id)
+      .then((res) => {
+        if (!active) return;
+        if (res.blueprint) {
+          setBlueprint(res.blueprint as BlueprintData);
+          if (res.idea) setIdea(res.idea);
+          setTargetUsers(res.target_users || "");
+          setPreferredStack(res.preferred_stack || "");
+          setSavedAt(res.updated_at);
+        } else if (
+          autoGenerateRef.current &&
+          projectDescRef.current.trim().length >= 5 &&
+          autoRanRef.current !== project.id
+        ) {
+          autoRanRef.current = project.id;
+          onAutoGenerateConsumedRef.current?.();
+          runGenerate(projectDescRef.current, "", "");
+        }
+      })
+      .catch(() => {
+        // leave empty cleanly
+      })
+      .finally(() => {
+        if (active) setLoadingSaved(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [project.id, runGenerate]);
 
   async function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
-    if (!idea.trim()) return;
-    setGenerating(true);
-    try {
-      const res = await api.generateBlueprint(project.id, {
-        idea: idea.trim(),
-        target_users: targetUsers.trim(),
-        preferred_stack: preferredStack.trim(),
-        stage_proposals: false,
-      });
-      setBlueprint(res.blueprint as BlueprintData);
-      onNotify("success", "Full project blueprint & 6 UML diagrams generated!");
-    } catch (err) {
-      onNotify("error", err instanceof Error ? err.message : "Blueprint generation failed");
-    } finally {
-      setGenerating(false);
-    }
+    await runGenerate(idea, targetUsers, preferredStack);
   }
 
   async function handleStageAll() {
@@ -90,6 +152,35 @@ export function IdeaBlueprintView({
       onNavigateProposals();
     } catch (err) {
       onNotify("error", err instanceof Error ? err.message : "Failed to stage proposals");
+    } finally {
+      setApplying(false);
+    }
+  }
+
+  async function handleStageTests() {
+    if (!blueprint) return;
+    setApplying(true);
+    try {
+      const res = await api.stageBlueprintTests(project.id, blueprint);
+      await onRefreshProject();
+      onNotify(res.staged > 0 ? "success" : "error", res.message);
+      if (res.staged > 0) onNavigateProposals();
+    } catch (err) {
+      onNotify("error", err instanceof Error ? err.message : "Failed to stage test cases");
+    } finally {
+      setApplying(false);
+    }
+  }
+
+  async function handleLinkPhases() {
+    setApplying(true);
+    try {
+      const res = await api.linkBlueprintDependencies(project.id);
+      await onRefreshProject();
+      onNotify(res.staged > 0 ? "success" : "error", res.message);
+      if (res.staged > 0) onNavigateProposals();
+    } catch (err) {
+      onNotify("error", err instanceof Error ? err.message : "Failed to link task phases");
     } finally {
       setApplying(false);
     }
@@ -171,16 +262,34 @@ export function IdeaBlueprintView({
           </div>
           {blueprint && (
             <div className="row">
-              <button type="button" className="btn" onClick={handleDownloadMarkdown}>
-                <Download size={15} /> Export .md
+              <button type="button" className="btn btn-sm" onClick={handleDownloadMarkdown}>
+                <Download size={14} /> Export .md
               </button>
               <button
-                className="btn btn-primary"
+                type="button"
+                className="btn btn-sm"
+                onClick={handleStageTests}
+                disabled={applying || !canEdit}
+                title="Stage matching test cases once REQ proposals are approved"
+              >
+                <TestTube2 size={14} /> Stage Test Cases
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={handleLinkPhases}
+                disabled={applying || !canEdit}
+                title="Auto-link sequential SDLC task dependencies"
+              >
+                <GitMerge size={14} /> Link Task Phases
+              </button>
+              <button
+                className="btn btn-primary btn-sm"
                 onClick={handleStageAll}
                 disabled={applying || !canEdit}
                 title={!canEdit ? "Read-only access: ask the project owner for edit permission" : undefined}
               >
-                <CheckSquare size={15} /> {applying ? "Staging..." : "Stage All as Proposals"}
+                <CheckSquare size={14} /> {applying ? "Staging..." : "Stage All as Proposals"}
               </button>
             </div>
           )}
@@ -231,6 +340,13 @@ export function IdeaBlueprintView({
         </form>
       </div>
 
+      {loadingSaved && !blueprint && (
+        <div className="card stack" aria-busy="true">
+          <div className="skeleton" style={{ width: "36%", height: 22 }} />
+          <div className="skeleton" style={{ height: 120 }} />
+        </div>
+      )}
+
       {blueprint && (
         <div className="stack">
           {/* Executive Summary */}
@@ -239,7 +355,14 @@ export function IdeaBlueprintView({
               <h3 className="card-title" style={{ margin: 0 }}>
                 <Layers size={17} color="var(--accent-2)" /> {blueprint.domain_label}
               </h3>
-              <span className="badge violet">{blueprint.provider}</span>
+              <div className="row" style={{ gap: 6 }}>
+                {savedAt && (
+                  <span className="muted" style={{ fontSize: "0.75rem" }}>
+                    Saved {new Date(savedAt).toLocaleString()}
+                  </span>
+                )}
+                <span className="badge violet">{blueprint.provider}</span>
+              </div>
             </div>
             <p className="muted" style={{ margin: 0, color: "var(--text-secondary)" }}>
               {blueprint.summary}
@@ -383,8 +506,9 @@ export function IdeaBlueprintView({
                 </div>
               ))}
               <div className="muted" style={{ fontSize: "0.74rem" }}>
-                Note: Test cases link to Requirement IDs, so approve the staged REQ proposals first
-                and then add matching test cases in Learning &amp; Research.
+                Approve your staged <code>REQ-*</code> proposals first, then click{" "}
+                <strong>Stage Test Cases</strong> above to automatically link these tests to your
+                real requirements.
               </div>
             </div>
           </div>

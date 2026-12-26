@@ -90,6 +90,7 @@ export default function App() {
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [projectLoading, setProjectLoading] = useState(false);
   const [canEditProject, setCanEditProject] = useState(true);
+  const [autoGenerateBlueprintId, setAutoGenerateBlueprintId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const activeProjectIdRef = useRef(activeProjectId);
@@ -454,6 +455,9 @@ export default function App() {
             onProjectCreated={(created, openTab) => {
               setProjects((prev) => [created, ...prev]);
               setActiveProjectId(created.id);
+              if (openTab === "blueprint") {
+                setAutoGenerateBlueprintId(created.id);
+              }
               setTab(openTab ?? "overview");
             }}
             onProjectsChanged={loadProjects}
@@ -494,6 +498,8 @@ export default function App() {
                   project={activeProject}
                   theme={theme}
                   canEdit={canEditProject}
+                  autoGenerate={autoGenerateBlueprintId === activeProject.id}
+                  onAutoGenerateConsumed={() => setAutoGenerateBlueprintId(null)}
                   onRefreshProject={refreshProjectData}
                   onNavigateProposals={() => setTab("proposals")}
                   onNotify={notify}

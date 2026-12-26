@@ -11,16 +11,18 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.context import Artifact, Decision, Requirement, Skill, Task
+from app.models.context import Artifact, Decision, Dependency, Requirement, Skill, Task, TestCase
 from app.models.enums import (
     ActorType,
+    ApprovalState,
     ArtifactType,
     ProposalOperation,
     ProposalStatus,
     ProposerType,
     TargetEntityType,
+    TestExecutionStatus,
 )
-from app.models.governance import Proposal
+from app.models.governance import ProjectBlueprint, Proposal
 from app.models.project import Project
 from app.models.user import User
 from app.services.audit_service import record_audit_event
@@ -123,6 +125,48 @@ def _detect_domain(idea: str) -> dict[str, Any]:
             "seq_action": "Send message to channel",
             "seq_service": "WebSocket Messaging Service",
         }
+    if _has_any_keyword(lowered, ("event", "campus", "qr", "attendance", "club", "registration", "booking", "ticket", "venue", "conference")):
+        return {
+            "key": "events",
+            "label": "Event & Attendance Management System",
+            "entities": ("User", "Event", "Registration", "CheckIn", "Analytics"),
+            "backend": "FastAPI (Python) with QR Token Verification",
+            "frontend": "React + TypeScript (QR scanner & organizer dashboard)",
+            "database": "PostgreSQL (events, registrations & check-in logs)",
+            "extra_service": "Signed QR Generator + Email Ticket Service",
+            "skills": [("QR & Camera APIs", 1, 4), ("FastAPI Auth & RBAC", 2, 4), ("PostgreSQL Aggregation", 2, 4), ("Real-Time Dashboards", 1, 4)],
+            "domain_req": "Event creation, student registration, QR check-in, and attendance analytics",
+            "seq_action": "Scan QR pass to check in attendee",
+            "seq_service": "Check-In & Event Service",
+        }
+    if _has_any_keyword(lowered, ("iot", "sensor", "hardware", "arduino", "esp32", "raspberry", "telemetry", "device")):
+        return {
+            "key": "iot",
+            "label": "IoT Telemetry & Monitoring System",
+            "entities": ("User", "Device", "SensorReading", "AlertRule", "Notification"),
+            "backend": "FastAPI + MQTT / WebSocket Ingestion",
+            "frontend": "React + TypeScript (live telemetry dashboard)",
+            "database": "PostgreSQL / TimescaleDB",
+            "extra_service": "MQTT Broker + Threshold Alert Worker",
+            "skills": [("MQTT & Ingestion APIs", 1, 4), ("Time-Series SQL", 1, 4), ("Real-Time Charts", 2, 4), ("Device Security", 1, 3)],
+            "domain_req": "Device registration, live sensor ingestion, and threshold alert rules",
+            "seq_action": "Ingest sensor reading & evaluate rules",
+            "seq_service": "Telemetry & Alert Service",
+        }
+    if _has_any_keyword(lowered, ("inventory", "library", "book", "asset", "warehouse", "employee", "hr", "crm")):
+        return {
+            "key": "inventory",
+            "label": "Inventory & Operations Management System",
+            "entities": ("User", "Category", "Asset", "Movement", "AuditLog"),
+            "backend": "FastAPI (Python) with Role Guards",
+            "frontend": "React + TypeScript (searchable catalog & reports)",
+            "database": "PostgreSQL (ACID stock ledger)",
+            "extra_service": "Barcode/CSV Importer + Low-Stock Alerts",
+            "skills": [("SQL Transactions", 2, 4), ("FastAPI Validation", 2, 4), ("Search & Pagination", 2, 4), ("Reporting Exports", 1, 3)],
+            "domain_req": "Catalog management, issue/return movements, and stock reporting",
+            "seq_action": "Record asset checkout / stock movement",
+            "seq_service": "Inventory Ledger Service",
+        }
     if _has_any_keyword(lowered, ("edu", "edtech", "lms", "course", "student", "quiz", "exam", "learning")):
         return {
             "key": "edtech",
@@ -152,21 +196,87 @@ def _detect_domain(idea: str) -> dict[str, Any]:
     }
 
 
-def _build_diagrams(project_title: str, domain: dict[str, Any], short_idea: str) -> dict[str, str]:
+def _parse_preferred_stack(preferred_stack: str, domain: dict[str, Any]) -> tuple[str, str, str]:
+    """Derive concrete (frontend, backend, database) labels honoring user preferred_stack."""
+    fe = domain["frontend"]
+    be = domain["backend"]
+    db = domain["database"]
+    raw = (preferred_stack or "").strip()
+    if not raw:
+        return fe, be, db
+
+    low = raw.lower()
+    if "next" in low:
+        fe = "Next.js + TypeScript"
+    elif "flutter" in low:
+        fe = "Flutter (Mobile / Web)"
+    elif "react native" in low:
+        fe = "React Native"
+    elif "vue" in low:
+        fe = "Vue 3 + TypeScript"
+    elif "angular" in low:
+        fe = "Angular + TypeScript"
+    elif "react" in low:
+        fe = "React + TypeScript"
+
+    if "spring" in low or "java" in low:
+        be = "Spring Boot (Java)"
+    elif "django" in low:
+        be = "Django REST Framework"
+    elif "flask" in low:
+        be = "Flask (Python)"
+    elif "express" in low or "node" in low or "nest" in low:
+        be = "NestJS / Node.js API" if "nest" in low else "Node.js + Express"
+    elif "go" in low or "gin" in low:
+        be = "Go (Gin / Fiber API)"
+    elif "fastapi" in low:
+        be = "FastAPI (Python)"
+    elif "supabase" in low:
+        be = "Supabase Edge / REST API"
+    elif "firebase" in low:
+        be = "Firebase Cloud Functions"
+
+    if "supabase" in low:
+        db = "Supabase (PostgreSQL)"
+    elif "firebase" in low or "firestore" in low:
+        db = "Firebase Firestore"
+    elif "mongo" in low:
+        db = "MongoDB"
+    elif "mysql" in low:
+        db = "MySQL"
+    elif "sqlite" in low:
+        db = "SQLite"
+    elif "postgres" in low:
+        db = "PostgreSQL"
+
+    return fe, be, db
+
+
+def _build_diagrams(
+    project_title: str,
+    domain: dict[str, Any],
+    short_idea: str,
+    *,
+    preferred_stack: str = "",
+) -> dict[str, str]:
     safe_title = _sanitize_label(domain["label"], 32)
     e1, e2, e3, e4, e5 = domain["entities"]
     extra = _sanitize_label(domain["extra_service"], 36)
     seq_svc = _sanitize_label(domain.get("seq_service", "Domain Service"), 28)
     seq_action = _sanitize_label(domain.get("seq_action", "Execute core workflow"), 34)
+    fe_label, be_label, db_label = _parse_preferred_stack(preferred_stack, domain)
+    fe_short = _sanitize_label(fe_label.split("(")[0].strip(), 26)
+    be_short = _sanitize_label(be_label.split("(")[0].strip(), 26)
+    db_short = _sanitize_label(db_label.split("(")[0].strip(), 24)
 
     architecture = "\n".join(
         [
             "flowchart LR",
-            '    U["User / Client"] --> FE["Frontend: React + TS"]',
-            '    FE --> API["Backend API: FastAPI"]',
+            f'    U["User / Client"] --> FE["Frontend: {fe_short}"]',
+            f'    FE --> API["Backend API: {be_short}"]',
             '    API --> AUTH["Auth & RBAC Layer"]',
             f'    API --> SVC["{seq_svc}"]',
-            '    SVC --> DB[("PostgreSQL Database")]',
+            f'    SVC --> DB[("{db_short}")]',
             f'    SVC --> EXT["{extra}"]',
             '    EXT -.-> LOG["Audit & Monitoring"]',
             "    API -.-> LOG",
@@ -218,9 +328,9 @@ def _build_diagrams(project_title: str, domain: dict[str, Any], short_idea: str)
         [
             "sequenceDiagram",
             "    actor User",
-            "    participant UI as React Frontend",
-            "    participant API as FastAPI Backend",
-            "    participant DB as PostgreSQL",
+            f"    participant UI as {fe_short}",
+            f"    participant API as {be_short}",
+            f"    participant DB as {db_short}",
             f"    User->>UI: {seq_action}",
             "    UI->>API: HTTPS Request + Bearer JWT",
             f"    API->>API: Validate schema & call {seq_svc}",
@@ -369,6 +479,7 @@ def _build_deterministic_blueprint(
     preferred_stack: str,
 ) -> dict[str, Any]:
     domain = _detect_domain(idea)
+    fe_label, be_label, db_label = _parse_preferred_stack(preferred_stack, domain)
     short_idea = idea.strip().splitlines()[0][:120]
     summary = (
         f"{domain['label']} designed for {target_users or 'end users'}. "
@@ -376,9 +487,9 @@ def _build_deterministic_blueprint(
     )
 
     stack = [
-        {"layer": "Frontend", "choice": preferred_stack or domain["frontend"], "trade_off": "Fast iteration, strong typing, responsive SPA; requires build step."},
-        {"layer": "Backend API", "choice": domain["backend"], "trade_off": "Clean OpenAPI docs, Pydantic validation, great for modular services."},
-        {"layer": "Database", "choice": domain["database"], "trade_off": "ACID consistency and migrations; slightly more setup than SQLite."},
+        {"layer": "Frontend", "choice": fe_label, "trade_off": "Fast iteration, strong typing, responsive UI; requires build step."},
+        {"layer": "Backend API", "choice": be_label, "trade_off": "Clean OpenAPI docs, schema validation, great for modular services."},
+        {"layer": "Database", "choice": db_label, "trade_off": "Reliable persistence and schema integrity; plan migrations early."},
         {"layer": "Integrations & Ops", "choice": domain["extra_service"], "trade_off": "Production readiness with clear separation of external dependencies."},
     ]
 
@@ -391,8 +502,8 @@ def _build_deterministic_blueprint(
     ]
 
     decisions = [
-        {"code": "DEC-001", "title": "Layered REST Architecture", "chosen_option": "React + FastAPI + PostgreSQL", "options_considered": ["Monolithic MVC", "React + FastAPI + PostgreSQL", "Microservices"], "trade_offs": "Balances modularity and maintainability without microservices overhead."},
-        {"code": "DEC-002", "title": "Database Migration Strategy", "chosen_option": "PostgreSQL with Alembic migrations", "options_considered": ["Unversioned SQLite", "PostgreSQL with Alembic migrations"], "trade_offs": "Safe repeatable schema evolution across dev and production."},
+        {"code": "DEC-001", "title": "Layered REST Architecture", "chosen_option": f"{fe_label.split('(')[0].strip()} + {be_label.split('(')[0].strip()} + {db_label.split('(')[0].strip()}", "options_considered": ["Monolithic MVC", f"{fe_label.split('(')[0].strip()} + {be_label.split('(')[0].strip()} + {db_label.split('(')[0].strip()}", "Microservices"], "trade_offs": "Balances modularity and maintainability without microservices overhead."},
+        {"code": "DEC-002", "title": "Database Migration Strategy", "chosen_option": f"{db_label.split('(')[0].strip()} with versioned migrations", "options_considered": ["Unversioned local DB", f"{db_label.split('(')[0].strip()} with versioned migrations"], "trade_offs": "Safe repeatable schema evolution across dev and production."},
         {"code": "DEC-003", "title": "Authentication Mechanism", "chosen_option": "JWT Bearer Auth + Hashed Passwords", "options_considered": ["Server Sessions", "JWT Bearer Auth + Hashed Passwords"], "trade_offs": "Stateless API scaling; requires secure secret management and expiry."},
     ]
 
@@ -435,7 +546,7 @@ def _build_deterministic_blueprint(
         "skills": skills,
         "test_cases": test_cases,
         "risks": risks,
-        "diagrams": _build_diagrams(project.title, domain, short_idea),
+        "diagrams": _build_diagrams(project.title, domain, short_idea, preferred_stack=preferred_stack),
     }
 
 
@@ -736,3 +847,247 @@ def stage_blueprint_proposals(
         )
         db.commit()
     return counts
+
+
+def save_project_blueprint(
+    db: Session,
+    project: Project,
+    idea: str,
+    target_users: str,
+    preferred_stack: str,
+    blueprint: dict[str, Any],
+) -> ProjectBlueprint:
+    """Persist the latest generated blueprint for a project so work never disappears."""
+    record = db.scalar(
+        select(ProjectBlueprint).where(ProjectBlueprint.project_id == project.id)
+    )
+    if record is None:
+        record = ProjectBlueprint(
+            project_id=project.id,
+            idea=idea,
+            target_users=target_users,
+            preferred_stack=preferred_stack,
+            blueprint_json=blueprint,
+        )
+        db.add(record)
+    else:
+        record.idea = idea
+        record.target_users = target_users
+        record.preferred_stack = preferred_stack
+        record.blueprint_json = blueprint
+    db.commit()
+    db.refresh(record)
+    return record
+
+
+def get_latest_blueprint(db: Session, project_id: str) -> ProjectBlueprint | None:
+    return db.scalar(
+        select(ProjectBlueprint).where(ProjectBlueprint.project_id == project_id)
+    )
+
+
+def stage_blueprint_test_cases(
+    db: Session,
+    project: Project,
+    user: User,
+    blueprint: dict[str, Any],
+) -> dict[str, Any]:
+    """Stage Blueprint test_cases as pending Proposals linked to real accepted REQ UUIDs."""
+    reqs = db.scalars(
+        select(Requirement).where(
+            Requirement.project_id == project.id,
+            Requirement.approval_state == ApprovalState.ACCEPTED,
+        )
+    ).all()
+    req_by_code = {r.code.upper(): r for r in reqs}
+    if not req_by_code:
+        return {
+            "staged": 0,
+            "skipped_missing_req": len(blueprint.get("test_cases", []) or []),
+            "message": "Approve your Requirement (REQ-*) proposals first so test cases can link to them.",
+        }
+
+    existing_tc_codes = {
+        tc.code.upper()
+        for tc in db.scalars(select(TestCase).where(TestCase.project_id == project.id)).all()
+    }
+    pending = db.scalars(
+        select(Proposal).where(
+            Proposal.project_id == project.id,
+            Proposal.status == ProposalStatus.PENDING,
+            Proposal.target_entity_type == TargetEntityType.TEST_CASE,
+        )
+    ).all()
+    for p in pending:
+        code = str((p.payload_json or {}).get("code", "")).upper()
+        if code:
+            existing_tc_codes.add(code)
+
+    staged = 0
+    skipped = 0
+    raw_tcs = blueprint.get("test_cases", [])
+    for tc in raw_tcs if isinstance(raw_tcs, list) else []:
+        if not isinstance(tc, dict):
+            continue
+        code = str(tc.get("code", "")).strip().upper()[:32]
+        req_code = str(tc.get("req_code", "")).strip().upper()
+        title = str(tc.get("title", "")).strip()[:200]
+        req = req_by_code.get(req_code)
+        if req is None:
+            skipped += 1
+            continue
+        if not code or not title or code in existing_tc_codes:
+            continue
+        existing_tc_codes.add(code)
+        db.add(
+            Proposal(
+                project_id=project.id,
+                created_by_user_id=user.id,
+                proposer_type=ProposerType.ASSISTANT,
+                target_entity_type=TargetEntityType.TEST_CASE,
+                operation=ProposalOperation.CREATE,
+                payload_json={
+                    "requirement_id": req.id,
+                    "code": code,
+                    "title": title,
+                    "execution_status": TestExecutionStatus.DRAFT.value,
+                },
+                rationale=f"Blueprint test case mapped to {req.code}",
+                status=ProposalStatus.PENDING,
+            )
+        )
+        staged += 1
+
+    if staged > 0:
+        record_audit_event(
+            db,
+            project_id=project.id,
+            actor_user_id=user.id,
+            actor_type=ActorType.SYSTEM,
+            entity_type="blueprint",
+            entity_id=project.id,
+            action="blueprint_tests_staged",
+            after_state={"staged": staged, "skipped_missing_req": skipped},
+        )
+        db.commit()
+
+    return {
+        "staged": staged,
+        "skipped_missing_req": skipped,
+        "message": (
+            f"Staged {staged} test case proposal(s) linked to your accepted requirements."
+            if staged > 0
+            else "All matching blueprint test cases are already created or pending review."
+        ),
+    }
+
+
+_PHASE_ORDER = {
+    "foundation": 0,
+    "setup": 0,
+    "security": 1,
+    "auth": 1,
+    "backend": 2,
+    "api": 2,
+    "database": 2,
+    "frontend": 3,
+    "ui": 3,
+    "implementation": 3,
+    "testing": 4,
+    "qa": 4,
+    "validation": 4,
+    "deployment": 5,
+    "docs": 5,
+}
+
+
+def stage_sequential_dependencies(
+    db: Session,
+    project: Project,
+    user: User,
+) -> dict[str, Any]:
+    """Stage acyclic sequential task dependencies ordered by SDLC phase and task code."""
+    tasks = list(
+        db.scalars(
+            select(Task).where(
+                Task.project_id == project.id,
+                Task.approval_state == ApprovalState.ACCEPTED,
+            )
+        ).all()
+    )
+    if len(tasks) < 2:
+        return {
+            "staged": 0,
+            "message": "Add or approve at least 2 tasks before linking sequential phases.",
+        }
+
+    ordered = sorted(
+        tasks,
+        key=lambda t: (_PHASE_ORDER.get(t.phase.lower(), 3), t.code.upper()),
+    )
+    existing_edges = {
+        (d.predecessor_task_id, d.successor_task_id)
+        for d in db.scalars(
+            select(Dependency).where(
+                Dependency.project_id == project.id,
+                Dependency.approval_state == ApprovalState.ACCEPTED,
+            )
+        ).all()
+    }
+    pending = db.scalars(
+        select(Proposal).where(
+            Proposal.project_id == project.id,
+            Proposal.status == ProposalStatus.PENDING,
+            Proposal.target_entity_type == TargetEntityType.DEPENDENCY,
+        )
+    ).all()
+    for p in pending:
+        pj = p.payload_json or {}
+        if pj.get("predecessor_task_id") and pj.get("successor_task_id"):
+            existing_edges.add((str(pj["predecessor_task_id"]), str(pj["successor_task_id"])))
+
+    staged = 0
+    for idx in range(len(ordered) - 1):
+        pred = ordered[idx]
+        succ = ordered[idx + 1]
+        if (pred.id, succ.id) in existing_edges or (succ.id, pred.id) in existing_edges:
+            continue
+        existing_edges.add((pred.id, succ.id))
+        db.add(
+            Proposal(
+                project_id=project.id,
+                created_by_user_id=user.id,
+                proposer_type=ProposerType.ASSISTANT,
+                target_entity_type=TargetEntityType.DEPENDENCY,
+                operation=ProposalOperation.CREATE,
+                payload_json={
+                    "predecessor_task_id": pred.id,
+                    "successor_task_id": succ.id,
+                },
+                rationale=f"Suggested SDLC sequence: {pred.code} ({pred.phase}) → {succ.code} ({succ.phase})",
+                status=ProposalStatus.PENDING,
+            )
+        )
+        staged += 1
+
+    if staged > 0:
+        record_audit_event(
+            db,
+            project_id=project.id,
+            actor_user_id=user.id,
+            actor_type=ActorType.SYSTEM,
+            entity_type="dependency",
+            entity_id=project.id,
+            action="blueprint_dependencies_staged",
+            after_state={"staged": staged},
+        )
+        db.commit()
+
+    return {
+        "staged": staged,
+        "message": (
+            f"Staged {staged} sequential phase dependency proposal(s) ({ordered[0].code} → ... → {ordered[-1].code})."
+            if staged > 0
+            else "All sequential task dependencies are already linked or pending review."
+        ),
+    }

@@ -176,7 +176,8 @@ export const api = {
   },
   searchResearchPapers(
     projectId: string,
-    q: string
+    q: string,
+    sort: "relevance" | "citations" = "relevance"
   ): Promise<{
     query: string;
     source: string;
@@ -191,7 +192,7 @@ export const api = {
     }>;
   }> {
     return request(
-      `/api/v1/projects/${projectId}/research/search?q=${encodeURIComponent(q)}`
+      `/api/v1/projects/${projectId}/research/search?q=${encodeURIComponent(q)}&sort=${sort}`
     );
   },
   savePaperAsEvidence(
@@ -311,6 +312,54 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ blueprint }),
     });
+  },
+  getLatestBlueprint(projectId: string): Promise<{
+    blueprint: unknown | null;
+    idea: string;
+    target_users: string;
+    preferred_stack: string;
+    updated_at: string | null;
+  }> {
+    return request(`/api/v1/projects/${projectId}/blueprint/latest`);
+  },
+  stageBlueprintTests(
+    projectId: string,
+    blueprint?: unknown
+  ): Promise<{ staged: number; skipped_missing_req: number; message: string }> {
+    return request(`/api/v1/projects/${projectId}/blueprint/stage-tests`, {
+      method: "POST",
+      body: JSON.stringify(blueprint ? { blueprint } : { blueprint: {} }),
+    });
+  },
+  linkBlueprintDependencies(
+    projectId: string
+  ): Promise<{ staged: number; message: string }> {
+    return request(`/api/v1/projects/${projectId}/blueprint/link-dependencies`, {
+      method: "POST",
+    });
+  },
+  getGuidanceMessages(projectId: string): Promise<{
+    project_id: string;
+    items: Array<{
+      id: string;
+      role: "user" | "assistant";
+      module_id: number;
+      module_name: string;
+      provider: string;
+      content: string;
+      code_snippet: string | null;
+      created_at: string;
+    }>;
+  }> {
+    return request(`/api/v1/projects/${projectId}/guidance/messages`);
+  },
+  clearGuidanceMessages(projectId: string): Promise<{ cleared: boolean }> {
+    return request(`/api/v1/projects/${projectId}/guidance/messages`, {
+      method: "DELETE",
+    });
+  },
+  exportProjectReadme(projectId: string): Promise<{ filename: string; content: string }> {
+    return request(`/api/v1/projects/${projectId}/export-readme`);
   },
   renderBlueprintDiagram(
     projectId: string,

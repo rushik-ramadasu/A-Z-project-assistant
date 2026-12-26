@@ -119,3 +119,52 @@ class AIGuidanceLog(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, index=True, nullable=False
     )
+
+
+class ProjectBlueprint(Base):
+    """Persists the latest generated Idea Blueprint (summary, entities, 6 UML diagrams) per project."""
+
+    __tablename__ = "project_blueprints"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    project_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("projects.id", ondelete="CASCADE"),
+        unique=True,
+        index=True,
+        nullable=False,
+    )
+    idea: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    target_users: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    preferred_stack: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    blueprint_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
+
+
+class GuidanceMessage(Base):
+    """Persists AI Assistant conversation turns per project across tab switches and reloads."""
+
+    __tablename__ = "guidance_messages"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    project_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    role: Mapped[str] = mapped_column(String(16), nullable=False)  # "user" | "assistant"
+    module_id: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
+    module_name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    content: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    code_snippet: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, index=True, nullable=False
+    )

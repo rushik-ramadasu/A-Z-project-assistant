@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { BookOpen, ExternalLink, GraduationCap, Plus, Search, Trash2 } from "lucide-react";
+import { BookOpen, ExternalLink, GraduationCap, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { api } from "../api/client";
-import type { ProjectContextSnapshot } from "../types/models";
+import type { ProjectContextSnapshot, Requirement } from "../types/models";
 import { nextCode } from "../utils/codes";
 import { ConfirmDialog } from "./ConfirmDialog";
 
@@ -46,6 +46,11 @@ export function LearningResearchView({
     entityId: string;
     label: string;
   } | null>(null);
+  const [editingReq, setEditingReq] = useState<Requirement | null>(null);
+  const [reqEditDesc, setReqEditDesc] = useState("");
+  const [reqEditCriteria, setReqEditCriteria] = useState("");
+  const [reqEditPriority, setReqEditPriority] = useState<"low" | "medium" | "high" | "critical">("medium");
+  const [paperSort, setPaperSort] = useState<"relevance" | "citations">("relevance");
 
   const [reqCode, setReqCode] = useState("REQ-001");
   const [reqTitle, setReqTitle] = useState("");
@@ -92,12 +97,14 @@ export function LearningResearchView({
     }>;
   } | null>(null);
 
+  const skillsKey = skills.map((s) => `${s.id}:${s.current_level}:${s.target_level}`).join("|");
+
   useEffect(() => {
     api
       .getLearningRoadmap(projectId)
       .then(setRoadmap)
       .catch(() => setRoadmap(null));
-  }, [projectId, skills.length]);
+  }, [projectId, skillsKey]);
 
   async function handleSearchPapers(e?: React.FormEvent, customQuery?: string) {
     e?.preventDefault();
@@ -107,7 +114,7 @@ export function LearningResearchView({
     setSearchingPapers(true);
     setError(null);
     try {
-      const res = await api.searchResearchPapers(projectId, q);
+      const res = await api.searchResearchPapers(projectId, q, paperSort);
       setPapers(res.results);
       if (res.results.length === 0) {
         onNotify("error", "No papers found for that query.");
@@ -191,6 +198,52 @@ export function LearningResearchView({
       const msg = err instanceof Error ? err.message : "Validation blocked";
       setError(msg);
       onNotify("error", msg);
+    }
+  }
+
+  async function handleUpdateSkillLevel(skillId: string, name: string, nextLevel: number) {
+    setError(null);
+    try {
+      const p = await api.createProposal(projectId, {
+        proposer_type: "user",
+        target_entity_type: "skill",
+        target_entity_id: skillId,
+        operation: "update",
+        payload_json: { current_level: nextLevel },
+        rationale: `Updated proficiency for ${name} to level ${nextLevel}`,
+      });
+      await api.approveProposal(projectId, p.id, "Skill level updated");
+      onNotify("success", `${name} updated to level ${nextLevel}.`);
+      await onRefresh();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to update skill";
+      setError(msg);
+      onNotify("error", msg);
+    }
+  }
+
+  async function handleSaveReqEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingReq) return;
+    try {
+      const p = await api.createProposal(projectId, {
+        proposer_type: "user",
+        target_entity_type: "requirement",
+        target_entity_id: editingReq.id,
+        operation: "update",
+        payload_json: {
+          description: reqEditDesc.trim(),
+          acceptance_criteria: reqEditCriteria.trim(),
+          priority: reqEditPriority,
+        },
+        rationale: `Updated ${editingReq.code} details`,
+      });
+      await api.approveProposal(projectId, p.id, "Requirement updated");
+      setEditingReq(null);
+      onNotify("success", `${editingReq.code} updated.`);
+      await onRefresh();
+    } catch (err) {
+      onNotify("error", err instanceof Error ? err.message : "Failed to update requirement");
     }
   }
 
@@ -389,6 +442,16 @@ export function LearningResearchView({
                 required
               />
             </div>
+            <select
+              className="select"
+              style={{ width: 132, padding: "6px 8px", fontSize: "0.8rem" }}
+              aria-label="Sort papers"
+              value={paperSort}
+              onChange={(e) => setPaperSort(e.target.value as "relevance" | "citations")}
+            >
+              <option value="relevance">Most Relevant</option>
+              <option value="citations">Most Cited</option>
+            </select>
             <button className="btn btn-primary btn-sm" type="submit" disabled={searchingPapers}>
               {searchingPapers ? "Searching..." : "Search"}
             </button>
@@ -520,6 +583,19 @@ export function LearningResearchView({
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
+                    aria-label={`Edit ${r.code}`}
+                    onClick={() => {
+                      setEditingReq(r);
+                      setReqEditDesc(r.description);
+                      setReqEditCriteria(r.acceptance_criteria);
+                      setReqEditPriority(r.priority as "low" | "medium" | "high" | "critical");
+                    }}
+                  >
+                    <Pencil size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
                     aria-label={`Archive ${r.code}`}
                     onClick={() => setArchiveTarget({ entityType: "requirement", entityId: r.id, label: r.code })}
                   >
@@ -583,9 +659,21 @@ export function LearningResearchView({
               <div key={s.id} className="kanban-item row" style={{ justifyContent: "space-between" }}>
                 <strong>{s.name}</strong>
                 <div className="row" style={{ gap: 8 }}>
-                  <span className="muted">
-                    Level {s.current_level} → {s.target_level} (Gap: {Math.max(0, s.target_level - s.current_level)})
-                  </span>
+                  <label className="muted" style={{ fontSize: "0.78rem", display: "flex", alignItems: "center", gap: 4 }}>
+                    Lvl
+                    <select
+                      className="select"
+                      style={{ width: 54, padding: "2px 4px", fontSize: "0.78rem" }}
+                      aria-label={`Current level for ${s.name}`}
+                      value={s.current_level}
+                      onChange={(e) => handleUpdateSkillLevel(s.id, s.name, Number(e.target.value))}
+                    >
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <option key={n} value={n}>{n}</option>
+                      ))}
+                    </select>
+                    / {s.target_level}
+                  </label>
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
@@ -825,6 +913,61 @@ export function LearningResearchView({
         onCancel={() => setArchiveTarget(null)}
         onConfirm={handleArchiveEntity}
       />
+
+      {editingReq && (
+        <div className="drawer-backdrop" onClick={() => setEditingReq(null)}>
+          <div className="drawer-panel stack" onClick={(e) => e.stopPropagation()}>
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <h3 style={{ margin: 0 }}>{editingReq.code} — Edit Requirement</h3>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                aria-label="Close drawer"
+                onClick={() => setEditingReq(null)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleSaveReqEdit} className="stack">
+              <div>
+                <label className="muted">Priority</label>
+                <select
+                  className="select"
+                  value={reqEditPriority}
+                  onChange={(e) => setReqEditPriority(e.target.value as typeof reqEditPriority)}
+                >
+                  <option value="low">low</option>
+                  <option value="medium">medium</option>
+                  <option value="high">high</option>
+                  <option value="critical">critical</option>
+                </select>
+              </div>
+              <div>
+                <label className="muted">Description</label>
+                <textarea
+                  className="textarea"
+                  rows={3}
+                  value={reqEditDesc}
+                  onChange={(e) => setReqEditDesc(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="muted">Acceptance Criteria</label>
+                <textarea
+                  className="textarea"
+                  rows={3}
+                  placeholder="Given / When / Then measurable criteria..."
+                  value={reqEditCriteria}
+                  onChange={(e) => setReqEditCriteria(e.target.value)}
+                />
+              </div>
+              <button type="submit" className="btn btn-primary">
+                Save Requirement
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

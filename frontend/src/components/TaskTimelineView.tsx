@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { GitMerge, Plus, Search, Trash2, X } from "lucide-react";
+import { Copy, GitMerge, Plus, Search, Trash2, X } from "lucide-react";
 import { api } from "../api/client";
 import type { Dependency, ProjectContextSnapshot, Task } from "../types/models";
 import { nextCode } from "../utils/codes";
@@ -39,8 +39,13 @@ export function TaskTimelineView({
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editDesc, setEditDesc] = useState("");
+  const [editPhase, setEditPhase] = useState("implementation");
   const [editHours, setEditHours] = useState(2);
+  const [editActualHours, setEditActualHours] = useState(0);
+  const [editReqId, setEditReqId] = useState("");
   const [editDueDate, setEditDueDate] = useState("");
+  const [viewMode, setViewMode] = useState<"board" | "phases">("board");
+  const [linkingPhases, setLinkingPhases] = useState(false);
 
   const [predId, setPredId] = useState("");
   const [succId, setSuccId] = useState("");
@@ -143,7 +148,10 @@ export function TaskTimelineView({
         payload_json: {
           title: editTitle.trim(),
           description: editDesc.trim(),
+          phase: editPhase.trim() || "implementation",
+          requirement_id: editReqId || null,
           estimated_hours: editHours,
+          actual_hours: Math.max(0, editActualHours),
           due_date: editDueDate || null,
         },
         rationale: `Updated ${selectedTask.code} details`,
@@ -155,6 +163,39 @@ export function TaskTimelineView({
     } catch (err) {
       onNotify("error", err instanceof Error ? err.message : "Update failed");
     }
+  }
+
+  async function handleAutoLinkPhases() {
+    setLinkingPhases(true);
+    try {
+      const res = await api.linkBlueprintDependencies(projectId);
+      await onRefresh();
+      onNotify(res.staged > 0 ? "success" : "error", res.message);
+    } catch (err) {
+      onNotify("error", err instanceof Error ? err.message : "Auto-link failed");
+    } finally {
+      setLinkingPhases(false);
+    }
+  }
+
+  function openTaskDrawer(t: Task) {
+    setSelectedTask(t);
+    setEditTitle(t.title);
+    setEditDesc(t.description);
+    setEditPhase(t.phase);
+    setEditHours(t.estimated_hours);
+    setEditActualHours(t.actual_hours);
+    setEditReqId(t.requirement_id ?? "");
+    setEditDueDate(t.due_date ?? "");
+  }
+
+  function copyCommitMessage(t: Task) {
+    const activeReqId = selectedTask?.id === t.id ? editReqId : t.requirement_id;
+    const reqCode = activeReqId ? reqById.get(activeReqId) : undefined;
+    const scope = reqCode ? `${t.code} ${reqCode}` : t.code;
+    const msg = `feat(${scope}): ${t.title}`;
+    navigator.clipboard.writeText(msg);
+    onNotify("success", `Copied commit message: ${msg}`);
   }
 
   async function handleArchiveTask(task: Task) {
@@ -227,23 +268,56 @@ export function TaskTimelineView({
     <div className="stack">
       <div className="card stack">
         <div className="row" style={{ justifyContent: "space-between" }}>
-          <h3 className="card-title" style={{ margin: 0 }}>
-            Kanban Task Board ({tasks.length})
-          </h3>
-          <div style={{ position: "relative", width: 260, maxWidth: "100%" }}>
-            <Search
-              size={14}
-              style={{ position: "absolute", left: 10, top: 11, color: "var(--muted)" }}
-            />
-            <input
-              className="input"
-              style={{ paddingLeft: 32 }}
-              placeholder="Search tasks by code or title..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
+          <div className="row">
+            <h3 className="card-title" style={{ margin: 0 }}>
+              Kanban Task Board ({tasks.length})
+            </h3>
+            <span className="muted" style={{ fontSize: "0.78rem" }}>
+              {tasks.filter((t) => t.status === "done").length}/{tasks.length} done •{" "}
+              {tasks.reduce((s, t) => s + t.actual_hours, 0).toFixed(1)}/
+              {tasks.reduce((s, t) => s + t.estimated_hours, 0).toFixed(1)}h logged
+            </span>
+          </div>
+          <div className="row">
+            <button
+              type="button"
+              className={`btn btn-sm ${viewMode === "board" ? "btn-primary" : ""}`}
+              onClick={() => setViewMode("board")}
+            >
+              Board
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${viewMode === "phases" ? "btn-primary" : ""}`}
+              onClick={() => setViewMode("phases")}
+            >
+              Phases
+            </button>
+            <div style={{ position: "relative", width: 220, maxWidth: "100%" }}>
+              <Search
+                size={14}
+                style={{ position: "absolute", left: 10, top: 11, color: "var(--muted)" }}
+              />
+              <input
+                className="input"
+                style={{ paddingLeft: 32 }}
+                placeholder="Search tasks..."
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
           </div>
         </div>
+        {tasks.length > 0 && (
+          <div className="progress-track">
+            <div
+              className="progress-fill"
+              style={{
+                width: `${Math.round((tasks.filter((t) => t.status === "done").length / tasks.length) * 100)}%`,
+              }}
+            />
+          </div>
+        )}
 
         <form onSubmit={handleProposeTask} className="row">
           <input
@@ -288,6 +362,51 @@ export function TaskTimelineView({
         </form>
       </div>
 
+      {viewMode === "phases" ? (
+        <div className="stack">
+          {Object.entries(
+            filteredTasks.reduce<Record<string, Task[]>>((acc, t) => {
+              const p = t.phase || "implementation";
+              acc[p] = acc[p] || [];
+              acc[p].push(t);
+              return acc;
+            }, {})
+          ).map(([phase, list]) => (
+            <div key={phase} className="card stack">
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <strong style={{ textTransform: "capitalize" }}>{phase}</strong>
+                <span className="badge">
+                  {list.filter((t) => t.status === "done").length}/{list.length} done
+                </span>
+              </div>
+              {list.map((t) => (
+                <div key={t.id} className="kanban-item row" style={{ justifyContent: "space-between" }}>
+                  <div className="row">
+                    <span className="badge">{t.code}</span>
+                    {t.requirement_id && reqById.get(t.requirement_id) && (
+                      <span className="badge violet">{reqById.get(t.requirement_id)}</span>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ padding: 0, border: "none", fontWeight: 600 }}
+                      onClick={() => openTaskDrawer(t)}
+                    >
+                      {t.title}
+                    </button>
+                  </div>
+                  <div className="row">
+                    <span className="muted" style={{ fontSize: "0.76rem" }}>
+                      {t.actual_hours}/{t.estimated_hours}h
+                    </span>
+                    <span className={`badge ${t.status}`}>{t.status.replace("_", " ")}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      ) : (
       <div className="kanban">
         {COLUMNS.map((col) => {
           const items = filteredTasks.filter((t) => t.status === col.key);
@@ -348,13 +467,7 @@ export function TaskTimelineView({
                         fontSize: "0.88rem",
                         border: "none",
                       }}
-                      onClick={() => {
-                        setSelectedTask(t);
-                        setEditTitle(t.title);
-                        setEditDesc(t.description);
-                        setEditHours(t.estimated_hours);
-                        setEditDueDate(t.due_date ?? "");
-                      }}
+                      onClick={() => openTaskDrawer(t)}
                     >
                       {t.title}
                     </button>
@@ -388,12 +501,25 @@ export function TaskTimelineView({
           );
         })}
       </div>
+      )}
 
       {/* Task Dependencies (DAG Cycle-Checked) */}
       <div className="card stack">
-        <h3 className="card-title" style={{ margin: 0 }}>
-          <GitMerge size={17} color="var(--accent)" /> Task Dependencies ({dependencies.length})
-        </h3>
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <h3 className="card-title" style={{ margin: 0 }}>
+            <GitMerge size={17} color="var(--accent)" /> Task Dependencies ({dependencies.length})
+          </h3>
+          {tasks.length >= 2 && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={linkingPhases}
+              onClick={handleAutoLinkPhases}
+            >
+              <GitMerge size={13} /> {linkingPhases ? "Linking..." : "Auto-Link Phases"}
+            </button>
+          )}
+        </div>
         {tasks.length < 2 ? (
           <div className="muted">Add at least two tasks above to link predecessor dependencies.</div>
         ) : (
@@ -496,6 +622,34 @@ export function TaskTimelineView({
               </div>
               <div className="row">
                 <div style={{ flex: 1 }}>
+                  <label className="muted">Phase</label>
+                  <input
+                    className="input"
+                    value={editPhase}
+                    onChange={(e) => setEditPhase(e.target.value)}
+                  />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label className="muted">Linked Requirement</label>
+                  <select
+                    className="select"
+                    aria-label="Task linked requirement"
+                    value={editReqId}
+                    onChange={(e) => setEditReqId(e.target.value)}
+                  >
+                    <option value="">(None)</option>
+                    {[...(context?.requirements ?? [])]
+                      .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }))
+                      .map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.code}: {r.title}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+              <div className="row">
+                <div style={{ flex: 1 }}>
                   <label className="muted">Estimated Hours</label>
                   <input
                     className="input"
@@ -508,6 +662,18 @@ export function TaskTimelineView({
                   />
                 </div>
                 <div style={{ flex: 1 }}>
+                  <label className="muted">Actual Hours Logged</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min={0}
+                    step={0.5}
+                    aria-label="Actual hours logged"
+                    value={editActualHours}
+                    onChange={(e) => setEditActualHours(Number(e.target.value))}
+                  />
+                </div>
+                <div style={{ flex: 1 }}>
                   <label className="muted">Due Date</label>
                   <input
                     className="input"
@@ -517,9 +683,17 @@ export function TaskTimelineView({
                   />
                 </div>
               </div>
-              <div className="muted">
-                Phase: <strong>{selectedTask.phase}</strong> • Status:{" "}
-                <span className={`badge ${selectedTask.status}`}>{selectedTask.status}</span>
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <span className="muted">
+                  Status: <span className={`badge ${selectedTask.status}`}>{selectedTask.status}</span>
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => copyCommitMessage(selectedTask)}
+                >
+                  <Copy size={13} /> Copy Git Commit
+                </button>
               </div>
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <button
