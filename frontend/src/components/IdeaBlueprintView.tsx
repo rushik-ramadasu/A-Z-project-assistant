@@ -261,6 +261,7 @@ export function IdeaBlueprintView({
               ))}
             </div>
             <MermaidDiagram
+              key={activeDiagram}
               projectId={project.id}
               title={diagramTabs.find((d) => d.key === activeDiagram)!.label}
               code={blueprint.diagrams[activeDiagram]}
@@ -306,12 +307,15 @@ export function IdeaBlueprintView({
               </h3>
               {blueprint.requirements.map((r) => (
                 <div key={r.code} className="kanban-item">
-                  <div className="row" style={{ justifyContent: "space-between" }}>
-                    <div className="row">
+                  <div
+                    className="row"
+                    style={{ justifyContent: "space-between", flexWrap: "nowrap", alignItems: "flex-start", gap: 10 }}
+                  >
+                    <div className="row" style={{ minWidth: 0, gap: 6 }}>
                       <span className="badge">{r.code}</span>
                       <strong>{r.title}</strong>
                     </div>
-                    <span className="badge pending">{r.priority}</span>
+                    <span className="badge pending" style={{ flexShrink: 0 }}>{r.priority}</span>
                   </div>
                   <div className="muted" style={{ fontSize: "0.78rem", marginTop: 4 }}>
                     {r.description}
@@ -345,12 +349,17 @@ export function IdeaBlueprintView({
                 Task Breakdown ({blueprint.tasks.length})
               </h3>
               {blueprint.tasks.map((t) => (
-                <div key={t.code} className="kanban-item row" style={{ justifyContent: "space-between" }}>
-                  <div>
-                    <span className="badge">{t.code}</span> <strong>{t.title}</strong>
+                <div
+                  key={t.code}
+                  className="kanban-item row"
+                  style={{ justifyContent: "space-between", flexWrap: "nowrap", alignItems: "flex-start", gap: 10 }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <span className="badge" style={{ marginRight: 6 }}>{t.code}</span>
+                    <strong>{t.title}</strong>
                     <div className="muted" style={{ fontSize: "0.75rem" }}>{t.phase}</div>
                   </div>
-                  <span className="badge">{t.estimated_hours}h</span>
+                  <span className="badge" style={{ flexShrink: 0 }}>{t.estimated_hours}h</span>
                 </div>
               ))}
             </div>

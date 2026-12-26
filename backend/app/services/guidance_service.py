@@ -418,7 +418,10 @@ def _build_deterministic_guidance(
             lines.append("- Record your first architecture decision (DEC-001) covering backend, database, and auth trade-offs.")
     elif module_id == 5:
         lines.append("### Planning & Roadmap")
-        open_todos = [t for t in ctx["tasks"] if t.status == TaskStatus.TODO]
+        open_todos = sorted(
+            (t for t in ctx["tasks"] if t.status == TaskStatus.TODO),
+            key=lambda t: t.code,
+        )
         if open_todos:
             for t in open_todos[:4]:
                 lines.append(f"- Next up: {t.code} — {t.title} ({t.estimated_hours}h est.)")

@@ -330,3 +330,80 @@ def test_collaborator_sync_logs_collaborator_actor_id(client: TestClient, monkey
     assert len(sync_events) == 1
     assert sync_events[0]["actor_user_id"] == editor_id
 
+
+def test_task_proposal_with_due_date_create_and_update(client: TestClient) -> None:
+    headers = _register_and_headers(client, "task-date@example.com")
+    pid = client.post(
+        "/api/v1/projects",
+        headers=headers,
+        json={"title": "Date App", "domain": "software"},
+    ).json()["id"]
+
+    # Create task proposal with ISO due_date string (previously crashed with 500 TypeError)
+    created = client.post(
+        f"/api/v1/projects/{pid}/proposals",
+        headers=headers,
+        json={
+            "proposer_type": "user",
+            "target_entity_type": "task",
+            "operation": "create",
+            "payload_json": {
+                "code": "TSK-001",
+                "title": "Ship release",
+                "estimated_hours": 3.0,
+                "due_date": "2025-01-01",
+            },
+            "rationale": "Test due date serialization",
+        },
+    )
+    assert created.status_code == 201, created.text
+    prop_id = created.json()["id"]
+
+    approved = client.post(
+        f"/api/v1/projects/{pid}/proposals/{prop_id}/approve",
+        headers=headers,
+        json={"review_note": "ok"},
+    )
+    assert approved.status_code == 200, approved.text
+    task_id = approved.json()["target_entity_id"]
+
+    # Update task due_date
+    upd = client.post(
+        f"/api/v1/projects/{pid}/proposals",
+        headers=headers,
+        json={
+            "proposer_type": "user",
+            "target_entity_type": "task",
+            "target_entity_id": task_id,
+            "operation": "update",
+            "payload_json": {"due_date": "2027-03-15"},
+            "rationale": "Extend deadline",
+        },
+    )
+    assert upd.status_code == 201, upd.text
+    upd_ok = client.post(
+        f"/api/v1/projects/{pid}/proposals/{upd.json()['id']}/approve",
+        headers=headers,
+    )
+    assert upd_ok.status_code == 200, upd_ok.text
+
+    ctx = client.get(f"/api/v1/projects/{pid}/context", headers=headers).json()
+    assert ctx["tasks"][0]["due_date"] == "2027-03-15"
+
+
+def test_sanitize_svg_keeps_foreign_object_labels() -> None:
+    from app.services.blueprint_service import _sanitize_svg
+
+    raw = (
+        '<svg onload="evil()"><script>alert(1)</script>'
+        '<iframe src="https://evil"></iframe>'
+        '<foreignObject><div xmlns="http://www.w3.org/1999/xhtml">Patient</div></foreignObject>'
+        '</svg>'
+    )
+    cleaned = _sanitize_svg(raw)
+    assert "<script" not in cleaned.lower()
+    assert "<iframe" not in cleaned.lower()
+    assert "onload=" not in cleaned.lower()
+    assert "<foreignObject>" in cleaned
+    assert "Patient" in cleaned
+

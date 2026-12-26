@@ -302,7 +302,8 @@ export function ProjectsView({
         </select>
         <select
           className="select"
-          style={{ width: 160 }}
+          style={{ width: 215 }}
+          aria-label="Sort projects"
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as "updated" | "title")}
         >

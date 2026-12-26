@@ -93,7 +93,7 @@ def _validate_proposal_payload(data: ProposalCreate) -> dict[str, Any]:
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=exc.errors(),
             ) from exc
-        return validated.model_dump()
+        return validated.model_dump(mode="json")
 
     if data.target_entity_id is None:
         raise HTTPException(
@@ -110,7 +110,7 @@ def _validate_proposal_payload(data: ProposalCreate) -> dict[str, Any]:
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=exc.errors(),
             ) from exc
-        return validated.model_dump(exclude_unset=True)
+        return validated.model_dump(mode="json", exclude_unset=True)
 
     return {}
 
@@ -266,10 +266,17 @@ def approve_proposal(
             detail=f"Proposal is already {proposal.status.value}",
         )
 
-    model_cls, _, _ = _ENTITY_REGISTRY[proposal.target_entity_type]
+    model_cls, create_schema, update_schema = _ENTITY_REGISTRY[proposal.target_entity_type]
     payload = proposal.payload_json or {}
 
     _enforce_business_rules(db, project_id, proposal, payload)
+
+    orm_payload: dict[str, Any] = payload
+    if proposal.operation == ProposalOperation.CREATE:
+        orm_payload = create_schema.model_validate(payload).model_dump()
+    elif proposal.operation in (ProposalOperation.UPDATE, ProposalOperation.STATUS_CHANGE):
+        schema = update_schema or create_schema
+        orm_payload = schema.model_validate(payload).model_dump(exclude_unset=True)
 
     before_state: dict[str, Any] | None = None
     after_state: dict[str, Any] | None = None
@@ -279,7 +286,7 @@ def approve_proposal(
             entity = model_cls(
                 project_id=project_id,
                 approval_state=ApprovalState.ACCEPTED,
-                **payload,
+                **orm_payload,
             )
             db.add(entity)
             db.flush()
@@ -302,7 +309,7 @@ def approve_proposal(
                 after_state = _serialize_entity(entity)
                 action = "superseded"
             else:
-                for key, value in payload.items():
+                for key, value in orm_payload.items():
                     setattr(entity, key, value)
                 if hasattr(entity, "version"):
                     entity.version = int(entity.version) + 1

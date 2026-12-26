@@ -420,10 +420,14 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   font-size: 0.85rem;
   border: 1px solid var(--border-strong);
   text-decoration: none;
+  opacity: 0;
+  pointer-events: none;
 }
 
-.skip-link:focus {
+.skip-link:focus-visible {
   top: 12px;
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .error-banner {
@@ -503,7 +507,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 60;
+  z-index: 80;
   padding: 20px;
   animation: fadeIn 0.14s ease;
 }
@@ -1355,6 +1359,7 @@ input[type="date"]::-webkit-calendar-picker-indicator:hover {
   .sidebar.mobile-open {
     transform: translateX(0);
     width: 248px;
+    z-index: 70;
   }
   .mobile-menu-btn {
     display: inline-flex;

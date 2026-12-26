@@ -70,13 +70,15 @@ export function TaskTimelineView({
 
   const filteredTasks = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return tasks;
-    return tasks.filter(
-      (t) =>
-        t.title.toLowerCase().includes(q) ||
-        t.code.toLowerCase().includes(q) ||
-        t.phase.toLowerCase().includes(q)
-    );
+    return tasks
+      .filter(
+        (t) =>
+          !q ||
+          t.title.toLowerCase().includes(q) ||
+          t.code.toLowerCase().includes(q) ||
+          t.phase.toLowerCase().includes(q)
+      )
+      .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
   }, [tasks, query]);
 
   const taskById = useMemo(() => {

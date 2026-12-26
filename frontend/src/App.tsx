@@ -97,10 +97,10 @@ export default function App() {
 
   const notify = useCallback((type: "success" | "error", message: string) => {
     const id = `${Date.now()}-${Math.random()}`;
-    setToasts((prev) => [...prev, { id, type, message }]);
+    setToasts((prev) => [...prev.slice(-2), { id, type, message }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3800);
+    }, 3600);
   }, []);
 
   useEffect(() => {
@@ -364,7 +364,10 @@ export default function App() {
           </button>
           <button
             className="nav-btn"
-            onClick={() => setShowLogoutConfirm(true)}
+            onClick={() => {
+              setMobileOpen(false);
+              setShowLogoutConfirm(true);
+            }}
             title={collapsed ? "Sign Out" : undefined}
           >
             <span className="nav-btn-left">

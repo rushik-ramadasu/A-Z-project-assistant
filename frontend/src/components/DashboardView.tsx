@@ -214,14 +214,19 @@ export function DashboardView({
             </div>
           ) : (
             planning.recommended_tasks.slice(0, 4).map((t) => (
-              <div key={t.id} className="kanban-item row" style={{ justifyContent: "space-between" }}>
-                <div>
-                  <span className="badge">{t.code}</span> <strong>{t.title}</strong>
-                  <div className="muted" style={{ fontSize: "0.75rem" }}>
+              <div
+                key={t.id}
+                className="kanban-item row"
+                style={{ justifyContent: "space-between", flexWrap: "nowrap", alignItems: "flex-start", gap: 10 }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <span className="badge" style={{ marginRight: 6 }}>{t.code}</span>
+                  <strong>{t.title}</strong>
+                  <div className="muted" style={{ fontSize: "0.75rem", marginTop: 2 }}>
                     {t.estimated_hours}h est. • unlocks {t.unlocks_count} task(s)
                   </div>
                 </div>
-                <span className="badge violet">Score {t.score}</span>
+                <span className="badge violet" style={{ flexShrink: 0 }}>Score {t.score}</span>
               </div>
             ))
           )}

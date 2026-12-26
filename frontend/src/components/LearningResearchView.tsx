@@ -18,10 +18,19 @@ export function LearningResearchView({
   onRefresh,
   onNotify,
 }: LearningResearchViewProps) {
-  const requirements = context?.requirements ?? [];
+  const requirements = useMemo(
+    () => [...(context?.requirements ?? [])].sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true })),
+    [context?.requirements]
+  );
   const skills = context?.skills ?? [];
-  const decisions = context?.decisions ?? [];
-  const testCases = context?.test_cases ?? [];
+  const decisions = useMemo(
+    () => [...(context?.decisions ?? [])].sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true })),
+    [context?.decisions]
+  );
+  const testCases = useMemo(
+    () => [...(context?.test_cases ?? [])].sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true })),
+    [context?.test_cases]
+  );
   const evidenceItems = context?.evidence ?? [];
 
   const reqCodes = useMemo(() => requirements.map((r) => r.code), [requirements]);

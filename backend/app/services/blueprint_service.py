@@ -301,11 +301,12 @@ _svg_cache_lock = Lock()
 
 
 def _sanitize_svg(svg: str) -> str:
-    """Strip active script tags and inline event handlers from external diagram SVGs."""
+    """Strip active script tags/embeds and inline event handlers while keeping Mermaid foreignObject labels."""
     cleaned = re.sub(r"<script\b[^>]*>.*?</script>", "", svg, flags=re.IGNORECASE | re.DOTALL)
-    cleaned = re.sub(r"<foreignObject\b[^>]*>.*?</foreignObject>", "", cleaned, flags=re.IGNORECASE | re.DOTALL)
+    cleaned = re.sub(r"<(iframe|object|embed|applet)\b[^>]*>.*?</\1>", "", cleaned, flags=re.IGNORECASE | re.DOTALL)
+    cleaned = re.sub(r"<(iframe|object|embed|applet|link)\b[^>]*/?>", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s+on[a-z]+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r'javascript\s*:', '', cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"javascript\s*:", "", cleaned, flags=re.IGNORECASE)
     return cleaned
 
 
