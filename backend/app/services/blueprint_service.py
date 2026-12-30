@@ -4,6 +4,7 @@ import json
 import re
 from threading import Lock
 from typing import Any
+import zlib
 
 from fastapi import HTTPException, status
 import httpx
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.context import Artifact, Decision, Dependency, Requirement, Skill, Task, TestCase
+from app.models.github_sdlc import GitHubRepository
 from app.models.enums import (
     ActorType,
     ApprovalState,
@@ -26,6 +28,9 @@ from app.models.governance import ProjectBlueprint, Proposal
 from app.models.project import Project
 from app.models.user import User
 from app.services.audit_service import record_audit_event
+
+
+BLUEPRINT_SCHEMA_VERSION = 3
 
 
 def _sanitize_label(text: str, max_len: int = 44) -> str:
@@ -124,49 +129,73 @@ def _extract_feature_phrases(idea: str, max_items: int = 4) -> list[str]:
 
 def _detect_domain(idea: str) -> dict[str, Any]:
     lowered = idea.lower()
-    if _has_any_keyword(lowered, ("movie", "cinema", "theater", "theatre", "seat", "hotel", "flight", "travel", "parking", "slot")):
+    if _has_any_keyword(lowered, ("movie", "cinema", "theater", "theatre", "seat", "hotel", "flight", "travel", "parking", "airline")) and not _has_any_keyword(lowered, ("doctor", "patient", "hospital", "clinic", "medical", "prescription")):
+        if _has_any_keyword(lowered, ("flight", "airline", "airport")):
+            ent_place, ent_slot, ent_res, ent_book = "Airport", "FlightSchedule", "SeatLock", "FlightTicket"
+            b_label = "Flight & Travel Booking Platform"
+            b_actor_s = "Airline Ops"
+            b_ucs = ["Search Routes & Fares", "Select Cabin Seat Map", "Hold Fare with TTL Lock", "Pay & Issue E-Ticket", "Manage Flight Schedules", "Check Boarding Pass"]
+            b_steps = ["Search Origin & Dates", "Pick Seat on Cabin Map", "Hold Fare (Redis TTL)", "Complete Payment", "Generate PNR & Boarding Pass", "Verify Check-In Gate"]
+        elif _has_any_keyword(lowered, ("hotel", "hostel", "room", "resort", "stay")):
+            ent_place, ent_slot, ent_res, ent_book = "Property", "RoomCategory", "RoomHold", "StayBooking"
+            b_label = "Hotel & Stay Reservation Platform"
+            b_actor_s = "Host / Hotelier"
+            b_ucs = ["Search Stays & Amenities", "Inspect Room Availability", "Hold Room Dates with TTL", "Pay & Receive Voucher", "Manage Rates & Inventory", "Check-In Guest QR"]
+            b_steps = ["Search Destination & Dates", "Select Room Category", "Hold Inventory (Redis TTL)", "Confirm Payment", "Issue Booking Voucher", "Guest Check-In"]
+        elif _has_any_keyword(lowered, ("parking", "garage", "valet", "ev")):
+            ent_place, ent_slot, ent_res, ent_book = "ParkingLot", "ParkingZone", "BayLock", "ParkingPass"
+            b_label = "Smart Parking Reservation Platform"
+            b_actor_s = "Lot Operator"
+            b_ucs = ["Find Nearby Lots", "Inspect Live Bay Availability", "Reserve Bay with Timer", "Pay & Issue Gate QR", "Manage Dynamic Tariffs", "Scan Gate Entry & Exit"]
+            b_steps = ["Locate Parking Lot", "Pick Available Bay", "Hold Bay (Redis TTL)", "Pay Pass Fee", "Generate Entry QR", "Scan Out & Settle"]
+        else:
+            ent_place, ent_slot, ent_res, ent_book = "Venue", "ShowSchedule", "SeatReservation", "TicketBooking"
+            b_label = "Booking & Seat Reservation Platform"
+            b_actor_s = "Venue Admin"
+            b_ucs = ["Browse Venues & Shows", "Inspect Live Seat Map", "Lock Seat with TTL Timer", "Pay & Receive E-Ticket", "Manage Pricing & Schedules", "Verify Ticket at Entry"]
+            b_steps = ["Search Venue & Show", "View Live Seat Map", "Hold Seat (Redis TTL)", "Complete Payment", "Generate QR E-Ticket", "Scan Ticket at Gate"]
         return {
             "key": "booking_travel",
-            "label": "Booking & Seat Reservation Platform",
-            "entities": ("Customer", "Venue", "ShowOrSlot", "SeatReservation", "Booking"),
-            "backend": "FastAPI (Python) with atomic seat locking",
-            "frontend": "React + TypeScript (interactive map & checkout)",
-            "database": "PostgreSQL + Redis TTL Seat Locks",
-            "extra_service": "Seat Lock Cache + Payment Gateway",
+            "label": b_label,
+            "entities": ("Customer", ent_place, ent_slot, ent_res, ent_book),
+            "backend": "FastAPI (Python) with atomic reservation locking",
+            "frontend": "React + TypeScript (interactive selector & checkout)",
+            "database": "PostgreSQL + Redis TTL Locks",
+            "extra_service": "Distributed Lock Cache + Payment Gateway",
             "skills": [("Transactional Locking", 1, 4), ("React Interactive UI", 2, 4), ("Payment Integration", 1, 3), ("Dynamic Pricing Logic", 1, 3)],
-            "domain_req": "Live availability map, temporary seat locking, payment, and e-ticket booking",
-            "actors": ("Customer", "Venue Admin"),
-            "seq_action": "Select seat & initiate booking",
+            "domain_req": "Live availability map, temporary lock, payment, and e-ticket confirmation",
+            "actors": ("Customer", b_actor_s),
+            "seq_action": f"Select {ent_slot} & lock {ent_res}",
             "seq_service": "Reservation & Lock Service",
             "seq_ext": "Payment Gateway",
             "seq_ext_action": "Authorize payment & confirm PNR",
-            "use_cases": ["Browse Venues & Shows", "Inspect Live Seat Map", "Lock Seat with TTL Timer", "Pay & Receive E-Ticket", "Manage Pricing & Schedules", "Verify Ticket at Entry"],
-            "flow_steps": ["Search Venue / Show", "View Live Availability", "Hold Seat (Redis TTL)", "Complete Payment", "Generate QR E-Ticket", "Scan Ticket at Gate"],
+            "use_cases": b_ucs,
+            "flow_steps": b_steps,
             "er_fields": [
                 ("Customer", [("string", "id", "PK"), ("string", "email", "UK"), ("string", "phone", "")]),
-                ("Venue", [("string", "id", "PK"), ("string", "name", ""), ("string", "city", ""), ("int", "capacity", "")]),
-                ("ShowOrSlot", [("string", "id", "PK"), ("string", "venue_id", "FK"), ("datetime", "start_time", ""), ("float", "base_price", "")]),
-                ("SeatReservation", [("string", "id", "PK"), ("string", "slot_id", "FK"), ("string", "seat_code", ""), ("datetime", "lock_expires_at", "")]),
-                ("Booking", [("string", "id", "PK"), ("string", "pnr_code", "UK"), ("float", "amount_paid", ""), ("string", "status", "")]),
+                (ent_place, [("string", "id", "PK"), ("string", "name", ""), ("string", "city", ""), ("int", "capacity", "")]),
+                (ent_slot, [("string", "id", "PK"), ("string", "place_id", "FK"), ("datetime", "start_time", ""), ("float", "base_price", "")]),
+                (ent_res, [("string", "id", "PK"), ("string", "slot_id", "FK"), ("string", "unit_code", ""), ("datetime", "lock_expires_at", "")]),
+                (ent_book, [("string", "id", "PK"), ("string", "pnr_code", "UK"), ("float", "amount_paid", ""), ("string", "status", "")]),
             ],
             "er_rels": [
-                ("Venue", "ShowOrSlot", "hosts"),
-                ("ShowOrSlot", "SeatReservation", "locks"),
-                ("Customer", "Booking", "places"),
-                ("Booking", "SeatReservation", "confirms"),
+                (ent_place, ent_slot, "hosts"),
+                (ent_slot, ent_res, "locks"),
+                ("Customer", ent_book, "places"),
+                (ent_book, ent_res, "confirms"),
             ],
             "class_spec": [
-                ("Customer", ["+String id", "+String email", "+String phone"], ["+browseShows()", "+bookSeats()"]),
-                ("Venue", ["+String id", "+String name", "+int capacity"], ["+getSeatLayout()", "+updateCapacity()"]),
-                ("ShowOrSlot", ["+String id", "+DateTime startTime", "+float basePrice"], ["+getAvailableSeats()", "+calcPrice()"]),
-                ("SeatReservation", ["+String seatCode", "+DateTime lockExpiresAt"], ["+acquireLock()", "+releaseLock()"]),
-                ("Booking", ["+String pnrCode", "+float amountPaid", "+String status"], ["+confirmPayment()", "+issueETicket()"]),
+                ("Customer", ["+String id", "+String email", "+String phone"], ["+browseOptions()", "+confirmBooking()"]),
+                (ent_place, ["+String id", "+String name", "+int capacity"], ["+getLayout()", "+updateCapacity()"]),
+                (ent_slot, ["+String id", "+DateTime startTime", "+float basePrice"], ["+getAvailableUnits()", "+calcPrice()"]),
+                (ent_res, ["+String unitCode", "+DateTime lockExpiresAt"], ["+acquireLock()", "+releaseLock()"]),
+                (ent_book, ["+String pnrCode", "+float amountPaid", "+String status"], ["+confirmPayment()", "+issueETicket()"]),
             ],
             "class_rels": [
-                ("Venue", "ShowOrSlot", "1", "*", "schedules"),
-                ("ShowOrSlot", "SeatReservation", "1", "*", "tracks"),
-                ("Customer", "Booking", "1", "*", "creates"),
-                ("Booking", "SeatReservation", "1", "*", "includes"),
+                (ent_place, ent_slot, "1", "*", "schedules"),
+                (ent_slot, ent_res, "1", "*", "tracks"),
+                ("Customer", ent_book, "1", "*", "creates"),
+                (ent_book, ent_res, "1", "*", "includes"),
             ],
         }
     if _has_any_keyword(lowered, ("fitness", "workout", "gym", "diet", "calorie", "nutrition", "exercise", "streak", "running")):
@@ -476,7 +505,7 @@ def _detect_domain(idea: str) -> dict[str, Any]:
                 ("Message", "Reaction", "1", "*", "has"),
             ],
         }
-    if _has_any_keyword(lowered, ("event", "campus", "qr", "attendance", "club", "registration", "ticket", "conference")):
+    if _has_any_keyword(lowered, ("event", "campus", "qr", "attendance", "club", "registration", "ticket", "conference")) and not _has_any_keyword(lowered, ("hr", "employee", "payroll", "leave")):
         return {
             "key": "events",
             "label": "Event & Attendance Management System",
@@ -564,7 +593,50 @@ def _detect_domain(idea: str) -> dict[str, Any]:
                 ("Device", "AlertEvent", "1", "*", "reports"),
             ],
         }
-    if _has_any_keyword(lowered, ("inventory", "library", "book", "asset", "warehouse", "employee", "hr", "crm")):
+    if _has_any_keyword(lowered, ("hr", "employee", "payroll", "leave", "workforce", "staff", "recruitment", "hiring")):
+        return {
+            "key": "hr_workplace",
+            "label": "Workforce & HR Operations Platform",
+            "entities": ("Employee", "Department", "LeaveRequest", "ShiftLog", "PayrollSlip"),
+            "backend": "FastAPI (Python) with Role-Based Approvals",
+            "frontend": "React + TypeScript (self-service & HR console)",
+            "database": "PostgreSQL (org chart, leaves & payroll audit)",
+            "extra_service": "Approval Workflow Engine + PDF Payslip Exporter",
+            "skills": [("RBAC & Approvals", 2, 4), ("FastAPI Validation", 2, 4), ("PostgreSQL Audit Logs", 2, 4), ("PDF Report Generation", 1, 3)],
+            "domain_req": "Employee directory, leave approvals, attendance tracking, and payroll runs",
+            "actors": ("Employee", "HR Manager"),
+            "seq_action": "Submit leave or timesheet request",
+            "seq_service": "HR Approval & Payroll Service",
+            "seq_ext": "Notification & Payslip Worker",
+            "seq_ext_action": "Notify manager & update balance",
+            "use_cases": ["Manage Employee Directory", "Submit Leave Request", "Approve Team Timesheets", "Generate Monthly Payslips", "Track Department Headcount", "Export Compliance Reports"],
+            "flow_steps": ["Employee Logs Request", "Check Leave / Policy Quota", "Notify Department Manager", "Record Approval Decision", "Sync Payroll Ledger", "Export Monthly Slip"],
+            "er_fields": [
+                ("Department", [("string", "id", "PK"), ("string", "name", "UK"), ("string", "cost_center", "")]),
+                ("Employee", [("string", "id", "PK"), ("string", "department_id", "FK"), ("string", "email", "UK"), ("string", "role", "")]),
+                ("LeaveRequest", [("string", "id", "PK"), ("string", "employee_id", "FK"), ("date", "start_date", ""), ("string", "status", "")]),
+                ("ShiftLog", [("string", "id", "PK"), ("string", "employee_id", "FK"), ("datetime", "clock_in", ""), ("float", "hours_worked", "")]),
+                ("PayrollSlip", [("string", "id", "PK"), ("string", "employee_id", "FK"), ("string", "month", ""), ("decimal", "net_pay", "")]),
+            ],
+            "er_rels": [
+                ("Department", "Employee", "contains"),
+                ("Employee", "LeaveRequest", "submits"),
+                ("Employee", "ShiftLog", "records"),
+                ("Employee", "PayrollSlip", "receives"),
+            ],
+            "class_spec": [
+                ("Department", ["+String name", "+String costCenter"], ["+listMembers()"]),
+                ("Employee", ["+String id", "+String email", "+String role"], ["+applyLeave()", "+clockIn()"]),
+                ("LeaveRequest", ["+Date startDate", "+String status"], ["+approve()", "+reject()"]),
+                ("PayrollSlip", ["+String month", "+Decimal netPay"], ["+calculatePay()", "+exportPdf()"]),
+            ],
+            "class_rels": [
+                ("Department", "Employee", "1", "*", "employs"),
+                ("Employee", "LeaveRequest", "1", "*", "requests"),
+                ("Employee", "PayrollSlip", "1", "*", "earns"),
+            ],
+        }
+    if _has_any_keyword(lowered, ("inventory", "library", "book", "asset", "warehouse", "stock", "supplier", "sku")):
         return {
             "key": "inventory",
             "label": "Inventory & Operations Management System",
@@ -794,6 +866,208 @@ def _parse_preferred_stack(preferred_stack: str, domain: dict[str, Any]) -> tupl
     return fe, be, db
 
 
+def _parse_actors(target_users: str, default_actors: tuple[str, str]) -> tuple[str, str]:
+    """Extract 1-2 human-readable actors from target_users when provided."""
+    raw = (target_users or "").strip()
+    if not raw:
+        return default_actors
+    parts = [p.strip() for p in re.split(r",|/|&|\band\b", raw, flags=re.IGNORECASE) if p.strip()]
+    primary = _sanitize_label(parts[0], 24) if len(parts) >= 1 else default_actors[0]
+    secondary = _sanitize_label(parts[1], 24) if len(parts) >= 2 else default_actors[1]
+    if primary.lower() == secondary.lower():
+        secondary = default_actors[1]
+    return primary or default_actors[0], secondary or default_actors[1]
+
+
+def _snake_rel(label: str, fallback: str = "links") -> str:
+    clean = re.sub(r"[^a-z0-9]+", "_", (label or "").lower()).strip("_")
+    if not clean or not clean[0].isalpha():
+        return fallback
+    return clean[:28]
+
+
+def _personalize_domain_with_idea(
+    domain: dict[str, Any],
+    project_title: str,
+    idea: str,
+    target_users: str,
+    context_hints: str = "",
+) -> dict[str, Any]:
+    """Weave project-specific nouns, actors, endpoints, and features into domain metadata
+    so even two projects within the same broad category get genuinely distinct UML diagrams.
+    """
+    personalized = dict(domain)
+    personalized["er_fields"] = [(e, list(f)) for e, f in domain.get("er_fields", [])]
+    personalized["er_rels"] = list(domain.get("er_rels", []))
+    personalized["class_spec"] = [(c, list(a), list(m)) for c, a, m in domain.get("class_spec", [])]
+    personalized["class_rels"] = list(domain.get("class_rels", []))
+    personalized["use_cases"] = list(domain.get("use_cases", []))
+    personalized["flow_steps"] = list(domain.get("flow_steps", []))
+
+    actor_p, actor_s = _parse_actors(target_users, domain.get("actors", ("Primary User", "Admin / Operator")))
+    personalized["actors"] = (actor_p, actor_s)
+
+    combined_text = " ".join(x for x in (idea, context_hints, project_title) if x).strip()
+    existing_ent_words = {
+        w.lower()
+        for ent in domain.get("entities", ())
+        for w in re.findall(r"[A-Za-z][a-z]+|[A-Z]+", ent)
+    }
+    generic_domain_words = {
+        "ai", "ml", "llm", "nlp", "rag", "health", "healthcare", "medical", "ecommerce",
+        "commerce", "shop", "store", "fintech", "finance", "edtech", "learning", "iot",
+        "booking", "reservation", "fitness", "workout", "delivery", "social", "campus",
+        "event", "events", "hr", "inventory", "tracker", "tracking", "portal", "hub",
+        "pro", "smart", "auto", "automated", "assistant", "prediction", "analytics",
+        "management", "github", "imported", "directly", "https", "http", "com",
+    } | existing_ent_words
+
+    raw_terms = _extract_idea_terms(combined_text, max_terms=14)
+    specific_terms = [t for t in raw_terms if t.lower() not in generic_domain_words]
+    if not specific_terms:
+        specific_terms = [t for t in _extract_idea_terms(project_title, max_terms=6) if t.lower() not in existing_ent_words]
+
+    spec_e1 = _safe_ident(specific_terms[0], "") if len(specific_terms) >= 1 else ""
+    spec_e2 = _safe_ident(specific_terms[1], "") if len(specific_terms) >= 2 else ""
+    if spec_e2 and spec_e2 == spec_e1:
+        spec_e2 = ""
+
+    existing_er_names = {name.lower() for name, _ in personalized["er_fields"]}
+    existing_cls_names = {name.lower() for name, _, _ in personalized["class_spec"]}
+
+    # Avoid adding an idea entity in "custom" if it already formed the core tables
+    if domain.get("key") != "custom":
+        anchor_ent = personalized["er_fields"][0][0] if personalized["er_fields"] else "User"
+        target_ent = personalized["er_fields"][-1][0] if len(personalized["er_fields"]) > 1 else anchor_ent
+        if spec_e1 and spec_e1.lower() not in existing_er_names:
+            fk_name = f"{anchor_ent.lower()}_id"
+            second_attr = _snake_rel(specific_terms[1], "payload") if len(specific_terms) > 1 else "title"
+            if second_attr in ("id", fk_name, "status"):
+                second_attr = "detail"
+            personalized["er_fields"].append(
+                (
+                    spec_e1,
+                    [
+                        ("string", "id", "PK"),
+                        ("string", fk_name, "FK"),
+                        ("string", second_attr, ""),
+                        ("string", "status", ""),
+                        ("datetime", "updated_at", ""),
+                    ],
+                )
+            )
+            personalized["er_rels"].append((anchor_ent, spec_e1, _snake_rel(f"manages_{spec_e1}", "manages")))
+            if target_ent != anchor_ent:
+                personalized["er_rels"].append((spec_e1, target_ent, _snake_rel(f"produces_{target_ent}", "produces")))
+            existing_er_names.add(spec_e1.lower())
+
+        if spec_e2 and spec_e2.lower() not in existing_er_names and len(personalized["er_fields"]) < 7:
+            parent_ent = spec_e1 if spec_e1 else anchor_ent
+            personalized["er_fields"].append(
+                (
+                    spec_e2,
+                    [
+                        ("string", "id", "PK"),
+                        ("string", f"{parent_ent.lower()}_id", "FK"),
+                        ("string", "metric_key", ""),
+                        ("float", "score", ""),
+                    ],
+                )
+            )
+            personalized["er_rels"].append((parent_ent, spec_e2, _snake_rel(f"tracks_{spec_e2}", "tracks")))
+
+        cls_anchor = personalized["class_spec"][0][0] if personalized["class_spec"] else "User"
+        if spec_e1 and spec_e1.lower() not in existing_cls_names:
+            attr_name = specific_terms[1].lower() if len(specific_terms) > 1 else "summary"
+            attr_name = re.sub(r"[^a-z0-9_]", "", attr_name) or "summary"
+            meth1 = f"+process{spec_e1}()"
+            meth2 = f"+validate{spec_e2 or 'Rules'}()"
+            personalized["class_spec"].append(
+                (
+                    spec_e1,
+                    ["+String id", f"+String {attr_name}", "+String status"],
+                    [meth1, meth2],
+                )
+            )
+            personalized["class_rels"].append((cls_anchor, spec_e1, "1", "*", f"handles {spec_e1}"))
+            existing_cls_names.add(spec_e1.lower())
+
+        if spec_e2 and spec_e2.lower() not in existing_cls_names and len(personalized["class_spec"]) < 7:
+            parent_cls = spec_e1 if spec_e1 and spec_e1.lower() in existing_cls_names else cls_anchor
+            personalized["class_spec"].append(
+                (
+                    spec_e2,
+                    ["+String id", "+float score", "+DateTime evaluatedAt"],
+                    [f"+compute{spec_e2}()"],
+                )
+            )
+            personalized["class_rels"].append((parent_cls, spec_e2, "1", "*", f"produces {spec_e2}"))
+
+    phrases = _extract_feature_phrases(idea, max_items=4)
+    caps = _detect_idea_capabilities(combined_text)
+
+    # Blend extracted prompt phrases ahead of generic domain use cases
+    merged_ucs: list[str] = []
+    candidate_ucs = (
+        ([f"Manage {spec_e1} Workflows"] if spec_e1 else [])
+        + phrases
+        + ([f"Inspect {spec_e2} Insights"] if spec_e2 else [])
+        + personalized["use_cases"]
+    )
+    for uc in candidate_ucs:
+        clean_uc = _sanitize_label(uc, 34)
+        if clean_uc and clean_uc.lower() not in {x.lower() for x in merged_ucs}:
+            merged_ucs.append(clean_uc)
+        if len(merged_ucs) >= 6:
+            break
+    personalized["use_cases"] = merged_ucs
+
+    # Specialize flow steps with prompt nouns/phrases while preserving canonical domain_label
+    title_clean = _sanitize_label(project_title, 28)
+    if spec_e1 and domain.get("key") != "custom":
+        personalized["flow_steps"] = [
+            f"{actor_p} Opens {title_clean}",
+            phrases[0] if len(phrases) > 0 else f"Submit {spec_e1} Input",
+            f"Run {spec_e1} & {domain.get('seq_service', 'Core Engine')}",
+            phrases[1] if len(phrases) > 1 else f"Evaluate {spec_e2 or 'Business Rules'}",
+            f"Persist to {personalized['er_fields'][-1][0] if personalized['er_fields'] else 'Database'}",
+            caps[0] if caps else f"Deliver {spec_e2 or spec_e1} Summary",
+        ]
+    elif domain.get("key") == "custom" and phrases:
+        personalized["flow_steps"] = [
+            f"{actor_p} Opens {title_clean}",
+            phrases[0] if len(phrases) > 0 else domain["flow_steps"][1],
+            phrases[1] if len(phrases) > 1 else domain["flow_steps"][2],
+            domain["flow_steps"][3],
+            caps[0] if caps else domain["flow_steps"][4],
+            domain["flow_steps"][5],
+        ]
+
+    # Deeply customize Sequence Diagram metadata so route, service, external call & DB write differ per project
+    slug_src = (spec_e1 or personalized["er_fields"][-1][0] if personalized["er_fields"] else "records").lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", slug_src).strip("-") or "records"
+    action_src = phrases[0] if phrases else domain.get("seq_action", f"Submit {slug}")
+    personalized["seq_action"] = _sanitize_label(action_src, 36)
+    personalized["seq_endpoint"] = f"POST /api/v1/{slug}s/execute"
+    if spec_e1 and spec_e1.lower() not in domain.get("seq_service", "").lower():
+        personalized["seq_service"] = _sanitize_label(f"{spec_e1} {domain.get('seq_service', 'Service')}", 40)
+    if domain.get("key") == "custom" and caps and caps[0].lower() not in domain.get("seq_ext", "").lower():
+        personalized["seq_ext"] = _sanitize_label(caps[0], 32)
+    personalized["seq_db_op"] = _sanitize_label(
+        f"INSERT {spec_e1 or slug.title()} + {personalized['er_fields'][1][0] if len(personalized['er_fields']) > 1 else 'Record'}",
+        38,
+    )
+    personalized["seq_return"] = _sanitize_label(
+        f"Show {spec_e2 or spec_e1 or domain['entities'][1]} status",
+        34,
+    )
+    personalized["idea_caps"] = caps
+    personalized["spec_e1"] = spec_e1
+    personalized["spec_e2"] = spec_e2
+    personalized["full_idea"] = combined_text
+    return personalized
+
+
 def _build_diagrams(
     project_title: str,
     domain: dict[str, Any],
@@ -801,12 +1075,15 @@ def _build_diagrams(
     *,
     preferred_stack: str = "",
 ) -> dict[str, str]:
-    safe_title = _sanitize_label(domain["label"], 32)
+    safe_title = _sanitize_label(project_title or domain["label"], 32)
     extra = _sanitize_label(domain["extra_service"], 36)
-    seq_svc = _sanitize_label(domain.get("seq_service", "Domain Service"), 28)
+    seq_svc = _sanitize_label(domain.get("seq_service", "Domain Service"), 40)
     seq_action = _sanitize_label(domain.get("seq_action", "Execute core workflow"), 36)
-    seq_ext = _sanitize_label(domain.get("seq_ext", extra), 26)
+    seq_endpoint = _sanitize_label(domain.get("seq_endpoint", "POST /api/v1/workflow"), 34)
+    seq_ext = _sanitize_label(domain.get("seq_ext", extra), 28)
     seq_ext_action = _sanitize_label(domain.get("seq_ext_action", "Process event & return result"), 36)
+    seq_db_op = _sanitize_label(domain.get("seq_db_op", "Transactional Insert & Update"), 38)
+    seq_return = _sanitize_label(domain.get("seq_return", "Updated Screen + Status"), 34)
     actor_primary, actor_secondary = domain.get("actors", ("Primary User", "Admin / Operator"))
     actor_p = _sanitize_label(actor_primary, 24)
     actor_s = _sanitize_label(actor_secondary, 24)
@@ -815,27 +1092,45 @@ def _build_diagrams(
     be_short = _sanitize_label(be_label.split("(")[0].strip(), 26)
     db_short = _sanitize_label(db_label.split("(")[0].strip(), 24)
 
-    # 1. System Architecture — includes detected extra capabilities & preferred stack
+    full_idea = domain.get("full_idea", short_idea).lower()
+    caps = domain.get("idea_caps") or _detect_idea_capabilities(full_idea)
+    spec_e1 = domain.get("spec_e1", "")
+
+    # 1. System Architecture — topology & storage/worker nodes vary per capabilities & domain
     arch_lines = [
         "flowchart LR",
         f'    U(["{actor_p}"]) --> FE["{fe_short}"]',
         f'    A(["{actor_s}"]) --> FE',
         f'    FE --> API["{be_short}"]',
-        '    API --> AUTH["Auth & RBAC"]',
+        '    API --> AUTH["Auth & RBAC Guard"]',
         f'    API --> SVC["{seq_svc}"]',
         f'    SVC --> DB[("{db_short}")]',
-        f'    SVC --> EXT["{extra}"]',
     ]
-    for idx, cap in enumerate(_detect_idea_capabilities(short_idea)[:2], start=1):
+    if spec_e1 and spec_e1.lower() not in seq_svc.lower():
+        spec_mod = _sanitize_label(f"{spec_e1} Processor", 26)
+        arch_lines.append(f'    SVC --> MOD["{spec_mod}"]')
+        arch_lines.append("    MOD --> DB")
+
+    if _has_any_keyword(full_idea, ("image", "photo", "video", "audio", "stem", "pdf", "upload", "file", "resume", "scan", "leaf")):
+        arch_lines.append('    SVC --> BLOB[("Media / Object Storage")]')
+    if _has_any_keyword(full_idea, ("ai", "ml", "rag", "llm", "predict", "prediction", "recommendation", "churn", "matching", "vector")):
+        arch_lines.append('    SVC --> VEC[("Feature / Vector Store")]')
+    if domain.get("key") in ("booking_travel", "ecommerce", "social", "delivery") or _has_any_keyword(full_idea, ("lock", "realtime", "real-time", "live", "websocket", "cache", "chat")):
+        arch_lines.append('    SVC --> CACHE[("Redis Cache / Event Bus")]')
+    if _has_any_keyword(full_idea, ("alert", "reminder", "notification", "email", "sms", "report", "analytics", "schedule", "certificate")):
+        arch_lines.append('    SVC --> QUEUE["Async Alert / Job Worker"]')
+
+    arch_lines.append(f'    SVC --> EXT["{extra}"]')
+    for idx, cap in enumerate(caps[:2], start=1):
         cap_clean = _sanitize_label(cap, 28)
         if cap_clean.lower() not in extra.lower():
             arch_lines.append(f'    SVC --> CAP{idx}["{cap_clean}"]')
     architecture = "\n".join(arch_lines)
 
-    # 2. ER Database Schema — real domain entities, typed attributes & domain relationships
+    # 2. ER Database Schema — real domain entities + idea-specific tables
     er_lines = ["erDiagram"]
     for src, dst, rel_label in domain.get("er_rels", []):
-        er_lines.append(f"    {src} ||--o{{ {dst} : {rel_label}")
+        er_lines.append(f"    {src} ||--o{{ {dst} : {_snake_rel(rel_label)}")
     for ent_name, fields in domain.get("er_fields", []):
         er_lines.append(f"    {ent_name} {{")
         for ftype, fname, fkey in fields:
@@ -854,14 +1149,14 @@ def _build_diagrams(
     ]
     lc_lines = [
         "flowchart TD",
-        f'    S(["Start: {_sanitize_label(project_title, 28)}"]) --> N1["1. {_sanitize_label(flow_steps[0], 34)}"]',
+        f'    S(["Start: {safe_title}"]) --> N1["1. {_sanitize_label(flow_steps[0], 34)}"]',
     ]
     for i in range(1, len(flow_steps)):
         lc_lines.append(f'    N{i} --> N{i + 1}["{i + 1}. {_sanitize_label(flow_steps[i], 34)}"]')
-    lc_lines.append(f'    N{len(flow_steps)} --> E(["Done / Feedback"])')
+    lc_lines.append(f'    N{len(flow_steps)} --> E(["Done: {seq_return}"])')
     lifecycle = "\n".join(lc_lines)
 
-    # 4. UML Sequence Diagram — real multi-participant workflow incl. external service
+    # 4. UML Sequence Diagram — tailored route, service, external action & DB write
     sequence = "\n".join(
         [
             "sequenceDiagram",
@@ -872,19 +1167,19 @@ def _build_diagrams(
             f"    participant EXT as {seq_ext}",
             f"    participant DB as {db_short}",
             f"    User->>UI: {seq_action}",
-            "    UI->>API: HTTPS Request + Bearer JWT",
-            "    API->>SVC: Validate input & authorize role",
+            f"    UI->>API: {seq_endpoint}",
+            f"    API->>SVC: Dispatch {actor_p} request",
             f"    SVC->>EXT: {seq_ext_action}",
-            "    EXT-->>SVC: Result / Confirmation",
-            "    SVC->>DB: Transactional Insert / Update",
-            "    DB-->>SVC: Persisted Record",
-            "    SVC-->>API: Structured Response",
+            "    EXT-->>SVC: Verified payload",
+            f"    SVC->>DB: {seq_db_op}",
+            "    DB-->>SVC: Committed record",
+            "    SVC-->>API: Computed response DTO",
             "    API-->>UI: 200 OK JSON",
-            "    UI-->>User: Updated Screen + Status",
+            f"    UI-->>User: {seq_return}",
         ]
     )
 
-    # 5. UML Class Diagram — real domain attributes & methods
+    # 5. UML Class Diagram — real domain attributes, methods & idea-specific classes
     cls_lines = ["classDiagram"]
     for cname, attrs, methods in domain.get("class_spec", []):
         cls_lines.append(f"    class {cname} {{")
@@ -894,7 +1189,7 @@ def _build_diagrams(
             cls_lines.append(f"        {meth}")
         cls_lines.append("    }")
     for src, dst, card1, card2, label in domain.get("class_rels", []):
-        cls_lines.append(f'    {src} "{card1}" --> "{card2}" {dst} : {label}')
+        cls_lines.append(f'    {src} "{card1}" --> "{card2}" {dst} : {_sanitize_label(label, 28)}')
     class_diagram = "\n".join(cls_lines)
 
     # 6. UML Use Case Diagram — real actors & project-specific use cases
@@ -925,7 +1220,7 @@ def _build_diagrams(
     }
 
 
-_SVG_CACHE_MAX = 64
+_SVG_CACHE_MAX = 96
 _svg_cache: OrderedDict[str, dict[str, str]] = OrderedDict()
 _svg_cache_lock = Lock()
 
@@ -940,10 +1235,23 @@ def _sanitize_svg(svg: str) -> str:
     return cleaned
 
 
-def render_diagram_via_public_api(code: str) -> dict[str, str]:
-    """Fetch rendered SVG from public diagram APIs (Kroki.io, then mermaid.ink).
+def _cache_svg_result(code: str, result: dict[str, str]) -> dict[str, str]:
+    with _svg_cache_lock:
+        _svg_cache[code] = result
+        _svg_cache.move_to_end(code)
+        while len(_svg_cache) > _SVG_CACHE_MAX:
+            _svg_cache.popitem(last=False)
+    return result
 
-    Caches only successful SVG responses so transient outages do not stick.
+
+def render_diagram_via_public_api(code: str) -> dict[str, str]:
+    """Fetch rendered SVG from multiple public diagram APIs with automatic failover:
+    1. kroki.io (POST raw Mermaid)
+    2. mermaid.ink (GET pako-deflated JSON)
+    3. Optional configured KROKI_MIRROR_URL (POST)
+    4. kroki.io (GET zlib-deflated URL)
+    5. mermaid.ink (GET raw base64url)
+    Falls back to frontend local mermaid.js if all external renderers are unreachable.
     """
     with _svg_cache_lock:
         cached = _svg_cache.get(code)
@@ -951,45 +1259,90 @@ def render_diagram_via_public_api(code: str) -> dict[str, str]:
             _svg_cache.move_to_end(code)
             return cached
 
+    headers = {"User-Agent": "A-Z-Project-Assistant/1.0"}
+
     # 1. Kroki.io (POST raw Mermaid text -> SVG)
     try:
         resp = httpx.post(
             "https://kroki.io/mermaid/svg",
             content=code.encode("utf-8"),
-            headers={"Content-Type": "text/plain", "User-Agent": "A-Z-Project-Assistant/1.0"},
-            timeout=12.0,
+            headers={"Content-Type": "text/plain", **headers},
+            timeout=10.0,
         )
         if resp.status_code == 200 and "<svg" in resp.text:
-            result = {"svg": _sanitize_svg(resp.text), "source": "kroki.io"}
-            with _svg_cache_lock:
-                _svg_cache[code] = result
-                _svg_cache.move_to_end(code)
-                while len(_svg_cache) > _SVG_CACHE_MAX:
-                    _svg_cache.popitem(last=False)
-            return result
+            return _cache_svg_result(code, {"svg": _sanitize_svg(resp.text), "source": "kroki.io"})
     except Exception:
         pass
 
-    # 2. mermaid.ink (GET base64url encoded Mermaid -> SVG)
+    # 2. mermaid.ink (official pako-deflated JSON payload -> SVG)
+    try:
+        pako_payload = json.dumps({"code": code, "mermaid": {"theme": "default"}}).encode("utf-8")
+        pako_encoded = base64.urlsafe_b64encode(zlib.compress(pako_payload, 9)).decode("ascii")
+        resp = httpx.get(
+            f"https://mermaid.ink/svg/pako:{pako_encoded}",
+            headers=headers,
+            timeout=10.0,
+        )
+        if resp.status_code == 200 and "<svg" in resp.text:
+            return _cache_svg_result(code, {"svg": _sanitize_svg(resp.text), "source": "mermaid.ink"})
+    except Exception:
+        pass
+
+    # 3. Optional Kroki mirror URL (if configured in environment)
+    mirror_base = (settings.kroki_mirror_url or "").strip().rstrip("/")
+    if mirror_base:
+        try:
+            resp = httpx.post(
+                f"{mirror_base}/mermaid/svg",
+                content=code.encode("utf-8"),
+                headers={"Content-Type": "text/plain", **headers},
+                timeout=10.0,
+            )
+            if resp.status_code == 200 and "<svg" in resp.text:
+                return _cache_svg_result(code, {"svg": _sanitize_svg(resp.text), "source": "kroki-mirror"})
+        except Exception:
+            pass
+
+    # 4. Kroki.io GET fallback (zlib + base64url)
+    try:
+        kroki_b64 = base64.urlsafe_b64encode(zlib.compress(code.encode("utf-8"), 9)).decode("ascii")
+        resp = httpx.get(
+            f"https://kroki.io/mermaid/svg/{kroki_b64}",
+            headers=headers,
+            timeout=10.0,
+        )
+        if resp.status_code == 200 and "<svg" in resp.text:
+            return _cache_svg_result(code, {"svg": _sanitize_svg(resp.text), "source": "kroki.io-get"})
+    except Exception:
+        pass
+
+    # 5. mermaid.ink raw base64url fallback
     try:
         encoded = base64.urlsafe_b64encode(code.encode("utf-8")).decode("ascii")
         resp = httpx.get(
             f"https://mermaid.ink/svg/{encoded}",
-            headers={"User-Agent": "A-Z-Project-Assistant/1.0"},
-            timeout=12.0,
+            headers=headers,
+            timeout=10.0,
         )
         if resp.status_code == 200 and "<svg" in resp.text:
-            result = {"svg": _sanitize_svg(resp.text), "source": "mermaid.ink"}
-            with _svg_cache_lock:
-                _svg_cache[code] = result
-                _svg_cache.move_to_end(code)
-                while len(_svg_cache) > _SVG_CACHE_MAX:
-                    _svg_cache.popitem(last=False)
-            return result
+            return _cache_svg_result(code, {"svg": _sanitize_svg(resp.text), "source": "mermaid.ink"})
     except Exception:
         pass
 
     return {"svg": "", "source": "fallback_local"}
+
+
+def collect_blueprint_context_hints(db: Session, project: Project) -> str:
+    """Gather linked repo and accepted/pending requirement titles to enrich sparse/imported ideas."""
+    hints: list[str] = []
+    repo = db.scalar(select(GitHubRepository).where(GitHubRepository.project_id == project.id))
+    if repo and repo.repo_name:
+        hints.append(repo.repo_name.replace("_", " ").replace("-", " "))
+    reqs = db.scalars(select(Requirement).where(Requirement.project_id == project.id)).all()
+    for r in reqs[:4]:
+        if r.title and "github" not in r.title.lower():
+            hints.append(r.title)
+    return "; ".join(hints)
 
 
 def _build_deterministic_blueprint(
@@ -997,8 +1350,22 @@ def _build_deterministic_blueprint(
     idea: str,
     target_users: str,
     preferred_stack: str,
+    context_hints: str = "",
 ) -> dict[str, Any]:
-    domain = _detect_domain(idea)
+    effective_idea = f"{idea} {context_hints}".strip() if context_hints and len(idea.strip()) < 90 else idea
+    domain_input = (
+        f"{project.title} {effective_idea}"
+        if idea.strip().lower().startswith("imported directly from") or len(_extract_idea_terms(effective_idea, 4)) < 3
+        else effective_idea
+    )
+    base_domain = _detect_domain(domain_input)
+    domain = _personalize_domain_with_idea(
+        base_domain,
+        project_title=project.title,
+        idea=idea,
+        target_users=target_users,
+        context_hints=context_hints,
+    )
     fe_label, be_label, db_label = _parse_preferred_stack(preferred_stack, domain)
     short_idea = idea.strip().splitlines()[0][:120]
     summary = (
@@ -1055,6 +1422,7 @@ def _build_deterministic_blueprint(
     ]
 
     return {
+        "schema_version": BLUEPRINT_SCHEMA_VERSION,
         "provider": "blueprint_engine",
         "title": project.title,
         "domain_label": domain["label"],
@@ -1074,9 +1442,31 @@ def _looks_like_valid_mermaid(code: Any, expected_prefixes: tuple[str, ...]) -> 
     if not isinstance(code, str):
         return False
     stripped = code.strip()
-    if len(stripped) < 20:
+    if len(stripped) < 25:
         return False
     return any(stripped.startswith(p) for p in expected_prefixes)
+
+
+def _call_openai_compatible_json(
+    url: str,
+    api_key: str,
+    model: str,
+    prompt: str,
+    extra_headers: dict[str, str] | None = None,
+) -> str | None:
+    headers = {"Authorization": f"Bearer {api_key}", **(extra_headers or {})}
+    resp = httpx.post(
+        url,
+        headers=headers,
+        json={
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.3,
+        },
+        timeout=30.0,
+    )
+    resp.raise_for_status()
+    return resp.json()["choices"][0]["message"]["content"]
 
 
 def _try_llm_blueprint(
@@ -1109,6 +1499,7 @@ def _try_llm_blueprint(
     raw_text: str | None = None
     provider = ""
 
+    # 1. Google Gemini (free tier supported via AI Studio key)
     if settings.gemini_api_key:
         try:
             url = (
@@ -1127,19 +1518,42 @@ def _try_llm_blueprint(
         except Exception:
             raw_text = None
 
+    # 2. Groq (free tier Llama 3.3 failover)
+    if raw_text is None and settings.groq_api_key:
+        try:
+            raw_text = _call_openai_compatible_json(
+                "https://api.groq.com/openai/v1/chat/completions",
+                settings.groq_api_key,
+                settings.groq_model,
+                prompt,
+            )
+            provider = "groq"
+        except Exception:
+            raw_text = None
+
+    # 3. OpenRouter (:free models failover)
+    if raw_text is None and settings.openrouter_api_key:
+        try:
+            raw_text = _call_openai_compatible_json(
+                "https://openrouter.ai/api/v1/chat/completions",
+                settings.openrouter_api_key,
+                settings.openrouter_model,
+                prompt,
+                extra_headers={"X-Title": "A-Z Project Assistant"},
+            )
+            provider = "openrouter"
+        except Exception:
+            raw_text = None
+
+    # 4. OpenAI failover
     if raw_text is None and settings.openai_api_key:
         try:
-            resp = httpx.post(
+            raw_text = _call_openai_compatible_json(
                 "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {settings.openai_api_key}"},
-                json={
-                    "model": settings.openai_model,
-                    "messages": [{"role": "user", "content": prompt}],
-                },
-                timeout=30.0,
+                settings.openai_api_key,
+                settings.openai_model,
+                prompt,
             )
-            resp.raise_for_status()
-            raw_text = resp.json()["choices"][0]["message"]["content"]
             provider = "openai"
         except Exception:
             raw_text = None
@@ -1173,6 +1587,7 @@ def _try_llm_blueprint(
                 if _looks_like_valid_mermaid(raw_diagrams.get(dk), prefixes):
                     merged_diagrams[dk] = raw_diagrams[dk].strip()
             merged["diagrams"] = merged_diagrams
+        merged["schema_version"] = BLUEPRINT_SCHEMA_VERSION
         merged["provider"] = provider
         return merged
     except Exception:
@@ -1184,10 +1599,13 @@ def generate_project_blueprint(
     idea: str,
     target_users: str = "",
     preferred_stack: str = "",
+    context_hints: str = "",
 ) -> dict[str, Any]:
     """Generate a complete project context blueprint including 6 UML & architecture diagrams."""
-    fallback = _build_deterministic_blueprint(project, idea, target_users, preferred_stack)
-    if settings.gemini_api_key or settings.openai_api_key:
+    fallback = _build_deterministic_blueprint(
+        project, idea, target_users, preferred_stack, context_hints=context_hints
+    )
+    if any((settings.gemini_api_key, settings.groq_api_key, settings.openrouter_api_key, settings.openai_api_key)):
         llm_result = _try_llm_blueprint(project, idea, target_users, preferred_stack, fallback)
         if llm_result is not None:
             return llm_result

@@ -30,11 +30,18 @@ class Settings(BaseSettings):
     # Optional GitHub Personal Access Token for higher API rate limits (5,000 req/hr)
     github_token: str = ""
 
-    # Optional LLM provider keys for AI Guidance Agent
+    # Optional LLM provider keys for AI Guidance & Blueprint generation (free-tier failover supported)
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.0-flash"
+    groq_api_key: str = ""
+    groq_model: str = "llama-3.3-70b-versatile"
+    openrouter_api_key: str = ""
+    openrouter_model: str = "meta-llama/llama-3.3-70b-instruct:free"
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
+
+    # Optional self-hosted/mirror Kroki base URL for diagram rendering failover
+    kroki_mirror_url: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",

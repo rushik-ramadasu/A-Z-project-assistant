@@ -46,17 +46,51 @@ def get_latest_project_blueprint(
     db: Annotated[Session, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict:
-    """Return the persisted latest Idea Blueprint for this project (or null if none yet)."""
-    get_accessible_project(db, project_id, current_user)
+    """Return the persisted latest Idea Blueprint for this project (auto-upgrading stale schema)."""
+    project = get_accessible_project(db, project_id, current_user)
     record = blueprint_service.get_latest_blueprint(db, project_id)
     if record is None:
-        return {"blueprint": None, "idea": "", "target_users": "", "preferred_stack": "", "updated_at": None}
+        return {
+            "blueprint": None,
+            "idea": "",
+            "target_users": "",
+            "preferred_stack": "",
+            "updated_at": None,
+            "refreshed": False,
+        }
+
+    refreshed = False
+    existing_bp = record.blueprint_json if isinstance(record.blueprint_json, dict) else {}
+    if (
+        int(existing_bp.get("schema_version") or 1) < blueprint_service.BLUEPRINT_SCHEMA_VERSION
+        and existing_bp.get("provider", "blueprint_engine") == "blueprint_engine"
+        and len((record.idea or "").strip()) >= 5
+    ):
+        hints = blueprint_service.collect_blueprint_context_hints(db, project)
+        upgraded = blueprint_service.generate_project_blueprint(
+            project,
+            idea=record.idea,
+            target_users=record.target_users or "",
+            preferred_stack=record.preferred_stack or "",
+            context_hints=hints,
+        )
+        record = blueprint_service.save_project_blueprint(
+            db,
+            project,
+            idea=record.idea,
+            target_users=record.target_users or "",
+            preferred_stack=record.preferred_stack or "",
+            blueprint=upgraded,
+        )
+        refreshed = True
+
     return {
         "blueprint": record.blueprint_json,
         "idea": record.idea,
         "target_users": record.target_users,
         "preferred_stack": record.preferred_stack,
         "updated_at": record.updated_at.isoformat(),
+        "refreshed": refreshed,
     }
 
 
@@ -73,11 +107,13 @@ def generate_blueprint(
         if payload.stage_proposals
         else get_accessible_project(db, project_id, current_user)
     )
+    hints = blueprint_service.collect_blueprint_context_hints(db, project)
     blueprint = blueprint_service.generate_project_blueprint(
         project,
         idea=payload.idea,
         target_users=payload.target_users,
         preferred_stack=payload.preferred_stack,
+        context_hints=hints,
     )
     blueprint_service.save_project_blueprint(
         db,

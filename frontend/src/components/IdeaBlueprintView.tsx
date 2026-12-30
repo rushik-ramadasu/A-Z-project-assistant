@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CheckSquare, Download, GitMerge, Layers, Sparkles, TestTube2 } from "lucide-react";
+import { CheckSquare, Download, GitMerge, Layers, RefreshCw, Sparkles, TestTube2 } from "lucide-react";
 import { api } from "../api/client";
 import type { Project } from "../types/models";
 import { MermaidDiagram } from "./MermaidDiagram";
 
 interface BlueprintData {
+  schema_version?: number;
   provider: string;
   title: string;
   domain_label: string;
@@ -115,6 +116,9 @@ export function IdeaBlueprintView({
           setTargetUsers(res.target_users || "");
           setPreferredStack(res.preferred_stack || "");
           setSavedAt(res.updated_at);
+          if (res.refreshed) {
+            onNotify("success", "Upgraded saved diagrams to idea-specific v3 UML.");
+          }
         } else if (
           autoGenerateRef.current &&
           projectDescRef.current.trim().length >= 5 &&
@@ -371,20 +375,31 @@ export function IdeaBlueprintView({
 
           {/* 6 Interactive UML & Architecture Diagrams */}
           <div className="stack">
-            <div className="row">
-              {diagramTabs.map((d) => (
-                <button
-                  key={d.key}
-                  type="button"
-                  className={`btn btn-sm ${activeDiagram === d.key ? "btn-primary" : ""}`}
-                  onClick={() => setActiveDiagram(d.key)}
-                >
-                  {d.label}
-                </button>
-              ))}
+            <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
+              <div className="row">
+                {diagramTabs.map((d) => (
+                  <button
+                    key={d.key}
+                    type="button"
+                    className={`btn btn-sm ${activeDiagram === d.key ? "btn-primary" : ""}`}
+                    onClick={() => setActiveDiagram(d.key)}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={generating || idea.trim().length < 5}
+                onClick={() => runGenerate(idea, targetUsers, preferredStack)}
+                title="Re-synthesize all 6 diagrams from the current idea text"
+              >
+                <RefreshCw size={13} /> {generating ? "Regenerating..." : "Regenerate Diagrams"}
+              </button>
             </div>
             <MermaidDiagram
-              key={activeDiagram}
+              key={`${project.id}-${activeDiagram}`}
               projectId={project.id}
               title={diagramTabs.find((d) => d.key === activeDiagram)!.label}
               code={blueprint.diagrams[activeDiagram]}

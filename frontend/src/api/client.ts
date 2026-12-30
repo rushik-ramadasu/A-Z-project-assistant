@@ -319,6 +319,7 @@ export const api = {
     target_users: string;
     preferred_stack: string;
     updated_at: string | null;
+    refreshed?: boolean;
   }> {
     return request(`/api/v1/projects/${projectId}/blueprint/latest`);
   },
